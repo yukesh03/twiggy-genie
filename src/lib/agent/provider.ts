@@ -17,13 +17,20 @@ export interface ResolvedProvider {
   keyWarning?: string;
 }
 
+export function getGeminiApiKey(): string | null {
+  const key =
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
+  return key || null;
+}
+
 export function resolveLlmProvider(): ResolvedProvider {
   const forced = process.env.LLM_PROVIDER?.trim().toLowerCase();
   const customModel = process.env.LLM_MODEL?.trim();
 
   const tryGateway = (): ResolvedProvider | null => {
     if (!process.env.AI_GATEWAY_API_KEY?.trim()) return null;
-    const modelId = customModel || "google/gemini-2.5-flash";
+    const modelId = customModel || "google/gemini-3.5-flash-lite";
     return {
       configured: true,
       providerName: "ai-gateway",
@@ -33,21 +40,16 @@ export function resolveLlmProvider(): ResolvedProvider {
   };
 
   const tryGemini = (): ResolvedProvider | null => {
-    const key =
-      process.env.GEMINI_API_KEY?.trim() ||
-      process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
+    const key = getGeminiApiKey();
     if (!key) return null;
-    const modelId = customModel || "gemini-2.5-flash";
-    const keyWarning = !key.startsWith("AIza")
-      ? "GEMINI_API_KEY does not start with 'AIza' (standard Google AI Studio keys are 39 chars starting with AIza)."
-      : undefined;
+    // Supports both classic AIza... keys and newer Google AQ.... keys via x-goog-api-key.
+    const modelId = customModel || "gemini-3.5-flash-lite";
     const provider = createGoogleGenerativeAI({ apiKey: key });
     return {
       configured: true,
       providerName: "gemini",
       modelId,
       model: provider(modelId),
-      keyWarning,
     };
   };
 
