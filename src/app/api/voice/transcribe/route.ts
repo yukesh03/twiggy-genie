@@ -55,8 +55,22 @@ export async function POST(req: Request) {
 
     const arrayBuf = await file.arrayBuffer();
     const audioBuf = Buffer.from(arrayBuf);
-    const rawMime = (file.type || "audio/webm").split(";")[0].trim();
-    const mimeType = rawMime === "video/webm" ? "audio/webm" : rawMime || "audio/webm";
+    const rawMime = (file.type || "").split(";")[0].trim().toLowerCase();
+    const fileName = file instanceof File ? file.name.toLowerCase() : "";
+    let mimeType = "audio/wav";
+    if (fileName.endsWith(".wav") || rawMime.includes("wav")) {
+      mimeType = "audio/wav";
+    } else if (fileName.endsWith(".mp4") || rawMime.includes("mp4") || rawMime.includes("m4a")) {
+      mimeType = "audio/mp4";
+    } else if (fileName.endsWith(".ogg") || rawMime.includes("ogg")) {
+      mimeType = "audio/ogg";
+    } else if (fileName.endsWith(".mp3") || rawMime.includes("mpeg") || rawMime.includes("mp3")) {
+      mimeType = "audio/mp3";
+    } else if (rawMime === "video/webm" || rawMime.includes("webm")) {
+      mimeType = "audio/webm";
+    }
+
+    const errors: string[] = [];
 
     // 1. Gemini native multimodal STT (high accuracy for Indian English & Hinglish)
     const geminiKey = getGeminiApiKey();
@@ -67,54 +81,71 @@ export async function POST(req: Request) {
           ? "Transcribe this food-delivery voice order accurately in Hinglish (Latin script) or English. Recognize Indian dishes (dosa, biryani, paneer, prawn curry, idli, jain), spice terms (teekha, kam spicy), and rupee budgets. Return ONLY the exact spoken words — no quotes, labels, or commentary. If silent, return empty string."
           : "Transcribe this food-delivery voice order accurately into plain English (preserve Indian dish names and Hinglish words if spoken). Return ONLY the exact spoken words — no quotes, labels, or commentary. If silent, return empty string.";
 
-      for (const model of ["gemini-3.5-transcribe", "gemini-3.5-flash-lite"]) {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": geminiKey,
-            },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: "user",
-                  parts: [
-                    { text: prompt },
-                    { inlineData: { mimeType, data: base64Audio } },
-                  ],
-                },
-              ],
-            }),
-          }
-        );
+      for (const model of ["gemini-3.5-transcribe", "gemini-transcribe-1", "gemini-3.5-flash-lite"]) {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": geminiKey,
+              },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    role: "user",
+                    parts: [
+                      { text: prompt },
+                      { inlineData: { mimeType, data: base64Audio } },
+                    ],
+                  },
+                ],
+              }),
+            }
+          );
 
-        if (res.ok) {
-          const json = (await res.json()) as {
-            candidates?: Array<{
-              content?: { parts?: Array<{ text?: string }> };
-            }>;
-          };
-          const rawText =
-            json.candidates?.[0]?.content?.parts
-              ?.map((p) => p.text ?? "")
-              .join(" ") ?? "";
-          return NextResponse.json({
-            ok: true,
-            transcript: cleanSpokenTranscript(rawText),
-            model,
-            latencyMs: Date.now() - startedAt,
-          });
+          if (res.ok) {
+            const json = (await res.json()) as {
+              candidates?: Array<{
+                content?: {
+                  parts?: Array<{
+                    text?: string;
+                    audioTranscription?: { text?: string };
+                  }>;
+                };
+              }>;
+            };
+            const parts = json.candidates?.[0]?.content?.parts ?? [];
+            const rawText = parts
+              .map((p) => p.text ?? p.audioTranscription?.text ?? "")
+              .join(" ");
+            return NextResponse.json({
+              ok: true,
+              transcript: cleanSpokenTranscript(rawText),
+              model,
+              latencyMs: Date.now() - startedAt,
+            });
+          } else {
+            const errTxt = (await res.text().catch(() => "")).slice(0, 180);
+            errors.push(`${model}: HTTP ${res.status} ${errTxt}`);
+          }
+        } catch (modelErr) {
+          errors.push(
+            `${model}: ${modelErr instanceof Error ? modelErr.message : "network error"}`
+          );
         }
       }
+    } else {
+      errors.push("GEMINI_API_KEY is not set in this environment");
     }
 
     // 2. Groq Whisper fallback
     const groqKey = process.env.GROQ_API_KEY?.trim();
     if (groqKey) {
       const fd = new FormData();
-      fd.append("file", new Blob([audioBuf], { type: mimeType }), "order.webm");
+      const ext = mimeType.includes("wav") ? "wav" : mimeType.includes("mp4") ? "mp4" : "webm";
+      fd.append("file", new Blob([audioBuf], { type: mimeType }), `order.${ext}`);
       fd.append("model", "whisper-large-v3-turbo");
       const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
         method: "POST",
@@ -130,13 +161,15 @@ export async function POST(req: Request) {
           latencyMs: Date.now() - startedAt,
         });
       }
+      errors.push(`groq: HTTP ${res.status}`);
     }
 
     // 3. OpenAI Whisper fallback
     const openaiKey = process.env.OPENAI_API_KEY?.trim();
     if (openaiKey) {
       const fd = new FormData();
-      fd.append("file", new Blob([audioBuf], { type: mimeType }), "order.webm");
+      const ext = mimeType.includes("wav") ? "wav" : mimeType.includes("mp4") ? "mp4" : "webm";
+      fd.append("file", new Blob([audioBuf], { type: mimeType }), `order.${ext}`);
       fd.append("model", "gpt-4o-mini-transcribe");
       const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
         method: "POST",
@@ -152,13 +185,19 @@ export async function POST(req: Request) {
           latencyMs: Date.now() - startedAt,
         });
       }
+      errors.push(`openai: HTTP ${res.status}`);
     }
 
+    const detail = errors[0] || "No speech-to-text provider configured";
+    console.error("[voice/transcribe] All STT providers failed:", errors);
     return NextResponse.json(
       {
         ok: false,
-        code: "STT_UNAVAILABLE",
-        message: "Voice transcription service is unavailable. Check GEMINI_API_KEY or type your order.",
+        code: geminiKey ? "STT_PROVIDER_ERROR" : "NO_STT_KEY_CONFIGURED",
+        message: geminiKey
+          ? `Transcription failed (${detail}). Please try speaking again or type your order.`
+          : "No voice API key is configured on this server. Set GEMINI_API_KEY in .env.local or Vercel environment variables.",
+        details: errors,
       },
       { status: 503 }
     );

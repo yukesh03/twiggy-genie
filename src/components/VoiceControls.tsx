@@ -161,22 +161,73 @@ export async function speakText(raw: string): Promise<void> {
   }
 }
 
-function getPreferredAudioMime(): string {
-  if (typeof MediaRecorder === "undefined") return "audio/webm";
-  const candidates = [
-    "audio/webm;codecs=opus",
-    "audio/webm",
-    "audio/mp4",
-    "audio/ogg;codecs=opus",
-  ];
-  return candidates.find((c) => MediaRecorder.isTypeSupported(c)) || "";
+/**
+ * Encodes Float32 PCM chunks downsampled to 16 kHz mono into a universal
+ * RIFF/WAVE (`audio/wav`) Blob — eliminates WebM/EBML corruption across
+ * Chrome, Edge, Brave, Safari, and Firefox.
+ */
+function encodePcmToWav(chunks: Float32Array[], sourceSampleRate: number): Blob {
+  const targetRate = 16000;
+  let totalLength = 0;
+  for (const c of chunks) totalLength += c.length;
+  const merged = new Float32Array(totalLength);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+
+  // Linear downsample to 16 kHz mono
+  const ratio = sourceSampleRate / targetRate;
+  const newLength = Math.max(1, Math.round(merged.length / ratio));
+  const downsampled = new Int16Array(newLength);
+  for (let i = 0; i < newLength; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(merged.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    let count = 0;
+    for (let j = start; j < end; j++) {
+      sum += merged[j];
+      count++;
+    }
+    const sample = count > 0 ? sum / count : merged[start] ?? 0;
+    const clamped = Math.max(-1, Math.min(1, sample));
+    downsampled[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+  }
+
+  const buffer = new ArrayBuffer(44 + downsampled.length * 2);
+  const view = new DataView(buffer);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + downsampled.length * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // linear PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, "data");
+  view.setUint32(40, downsampled.length * 2, true);
+
+  let pos = 44;
+  for (let i = 0; i < downsampled.length; i++, pos += 2) {
+    view.setInt16(pos, downsampled[i], true);
+  }
+  return new Blob([buffer], { type: "audio/wav" });
 }
 
 /**
  * Reliable Voice Ordering Mic Button:
- * Captures real microphone audio with `MediaRecorder` + live Web Audio level bars
- * and transcribes via `/api/voice/transcribe` (Gemini 3.5 Transcribe / Whisper).
- * Completely avoids Chromium's flaky `SpeechRecognition` "network" errors!
+ * Captures real microphone audio as universal 16 kHz mono PCM WAV via Web Audio API
+ * (with live audio level bars) and transcribes via `/api/voice/transcribe`
+ * (Gemini 3.5 Transcribe -> Gemini Transcribe 1 -> Gemini 3.5 Flash Lite / Whisper).
+ * Zero Chromium `SpeechRecognition` "network" errors and zero WebM header corruption!
  */
 export function VoiceMicButton({
   onTranscript,
@@ -194,20 +245,19 @@ export function VoiceMicButton({
   const [level, setLevel] = useState(0.15);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const cancelRef = useRef(false);
+  const pcmChunksRef = useRef<Float32Array[]>([]);
+  const sampleRateRef = useRef(44100);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const rafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
   useEffect(() => {
     setSupported(
       typeof window !== "undefined" &&
         typeof navigator !== "undefined" &&
-        Boolean(navigator.mediaDevices?.getUserMedia) &&
-        typeof MediaRecorder !== "undefined"
+        Boolean(navigator.mediaDevices?.getUserMedia)
     );
     return () => {
       cleanupHardware();
@@ -219,9 +269,14 @@ export function VoiceMicButton({
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+    if (processorRef.current) {
+      processorRef.current.disconnect();
+      processorRef.current.onaudioprocess = null;
+      processorRef.current = null;
+    }
+    if (sourceNodeRef.current) {
+      sourceNodeRef.current.disconnect();
+      sourceNodeRef.current = null;
     }
     if (audioCtxRef.current) {
       void audioCtxRef.current.close().catch(() => {});
@@ -236,12 +291,11 @@ export function VoiceMicButton({
 
   if (!supported) return null;
 
-  const uploadForTranscription = async (blob: Blob, mimeType: string) => {
+  const uploadForTranscription = async (wavBlob: Blob) => {
     setPhase("transcribing");
     try {
       const fd = new FormData();
-      const ext = mimeType.includes("mp4") ? "mp4" : mimeType.includes("ogg") ? "ogg" : "webm";
-      fd.append("audio", new File([blob], `order.${ext}`, { type: mimeType }));
+      fd.append("audio", new File([wavBlob], "order.wav", { type: "audio/wav" }));
       fd.append("lang", lang);
 
       const res = await fetch("/api/voice/transcribe", {
@@ -271,12 +325,32 @@ export function VoiceMicButton({
     }
   };
 
+  const finishRecording = (cancel: boolean) => {
+    const captured = pcmChunksRef.current;
+    const rate = sampleRateRef.current;
+    pcmChunksRef.current = [];
+    cleanupHardware();
+
+    if (cancel) {
+      setPhase("idle");
+      return;
+    }
+
+    const totalSamples = captured.reduce((s, c) => s + c.length, 0);
+    if (totalSamples < rate * 0.25) {
+      setErrorMsg("Recording was too short. Hold and speak your order clearly.");
+      setPhase("idle");
+      return;
+    }
+
+    const wavBlob = encodePcmToWav(captured, rate);
+    void uploadForTranscription(wavBlob);
+  };
+
   const startRecording = async () => {
     setErrorMsg(null);
-    cancelRef.current = false;
-    chunksRef.current = [];
+    pcmChunksRef.current = [];
     setElapsedSec(0);
-    // Stop any Genie speech so the mic doesn't record its own speaker output
     stopSpeaking();
 
     try {
@@ -289,64 +363,40 @@ export function VoiceMicButton({
       });
       streamRef.current = stream;
 
-      // Live microphone volume visualizer
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new AudioCtx();
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-        const data = new Uint8Array(analyser.frequencyBinCount);
-        audioCtxRef.current = ctx;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      sampleRateRef.current = ctx.sampleRate;
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
 
-        const tick = () => {
-          analyser.getByteFrequencyData(data);
-          let sum = 0;
-          for (let i = 0; i < data.length; i++) sum += data[i];
-          const avg = sum / data.length / 180;
-          setLevel(Math.max(0.15, Math.min(1, avg)));
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
-      } catch {
-        // Visualizer is optional; recording still works
-      }
-
-      const preferredMime = getPreferredAudioMime();
-      const recorder = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream);
-
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
-      };
-      recorder.onstop = () => {
-        const mime = recorder.mimeType || preferredMime || "audio/webm";
-        const recorded = new Blob(chunksRef.current, { type: mime });
-        cleanupHardware();
-        recorderRef.current = null;
-        if (cancelRef.current) {
-          setPhase("idle");
-          return;
-        }
-        if (recorded.size < 400) {
-          setErrorMsg("Recording was too short. Hold and speak your order clearly.");
-          setPhase("idle");
-          return;
-        }
-        void uploadForTranscription(recorded, mime);
+      processor.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        // Copy samples so browser audio ring-buffer reuse doesn't overwrite them
+        pcmChunksRef.current.push(new Float32Array(input));
+        let sumSq = 0;
+        for (let i = 0; i < input.length; i += 4) sumSq += input[i] * input[i];
+        const rms = Math.sqrt(sumSq / (input.length / 4));
+        setLevel(Math.max(0.15, Math.min(1, rms * 6)));
       };
 
-      recorderRef.current = recorder;
-      recorder.start(250);
+      source.connect(processor);
+      // Connect to destination with zero-gain output so Chrome fires onaudioprocess silently
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+
+      audioCtxRef.current = ctx;
+      sourceNodeRef.current = source;
+      processorRef.current = processor;
+
       setPhase("recording");
       timerRef.current = setInterval(() => {
         setElapsedSec((s) => {
           if (s >= 29) {
-            recorderRef.current?.stop();
+            finishRecording(false);
             return 30;
           }
           return s + 1;
@@ -367,13 +417,7 @@ export function VoiceMicButton({
   };
 
   const stopRecording = (cancel = false) => {
-    cancelRef.current = cancel;
-    if (recorderRef.current && recorderRef.current.state !== "inactive") {
-      recorderRef.current.stop();
-    } else {
-      cleanupHardware();
-      setPhase("idle");
-    }
+    finishRecording(cancel);
   };
 
   const toggle = () => {
