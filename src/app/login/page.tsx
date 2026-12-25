@@ -1,17 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
 import { ALLERGENS, CITIES, DIETS, type Allergen, type City, type Diet } from "@/lib/types";
 import { allergenLabel, dietLabel } from "@/lib/guardrails";
+import { HeroBowl } from "@/components/Welcome";
 import { BrandMark } from "@/components/AppShell";
 import { cn } from "@/lib/utils";
 
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "signup">("login");
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "signup") setMode("signup");
+  }, []);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -88,16 +92,20 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-canvas flex flex-col">
-      <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-6 py-5">
+    <div className="auth-page">
+      <header className="landing-wrap flex items-center justify-between py-5">
         <BrandMark />
-        <Link href="/mcp-console" className="text-xs font-semibold text-ink-muted hover:text-ink">
-          MCP & Eval Console
-        </Link>
+        <Link href="/browse" className="text-sm font-bold text-spice">Restaurants →</Link>
       </header>
-
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-6 py-8">
-        <div className="rounded-3xl border border-border bg-white p-6 shadow-sm">
+      <main className="landing-wrap">
+        <section className="auth-intro">
+          <h1>Food that<br/>fits <em>you.</em></h1>
+          <p>Set your budget, diet and allergies once. Genie remembers them when you order.</p>
+          <HeroBowl />
+        </section>
+        <section className="auth-form">
+          <h2>{mode === "login" ? "Welcome back" : "Make Genie yours"}</h2>
+          <p>{mode === "login" ? "Sign in to see your cart and orders." : "Set up your food preferences and delivery details."}</p>
           <div className="mb-5 flex rounded-full bg-surface-subtle p-1">
             <button
               type="button"
@@ -201,7 +209,7 @@ export default function LoginPage() {
 
                 <div>
                   <span className="block text-xs font-medium text-ink mb-1.5">Diet</span>
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                     {DIETS.map((d) => (
                       <button
                         key={d}
@@ -244,7 +252,7 @@ export default function LoginPage() {
             )}
 
             {error && (
-              <p className="rounded-xl bg-spice-soft px-3 py-2 text-xs font-medium text-spice">
+              <p className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-medium text-danger">
                 {error}
               </p>
             )}
@@ -258,14 +266,14 @@ export default function LoginPage() {
                 ? "Please wait..."
                 : mode === "login"
                   ? "Sign in"
-                  : "Create safe ordering account"}
+                  : "Create account"}
             </button>
           </form>
 
           <div className="mt-5 border-t border-border pt-4 space-y-2">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
               <ShieldCheck className="h-3.5 w-3.5 text-cardamom" />
-              One-click demo accounts (password: TwiggyDemo!2026)
+              Try a demo profile
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {[
@@ -285,8 +293,11 @@ export default function LoginPage() {
               ))}
             </div>
           </div>
-        </div>
+        </section>
       </main>
+      <footer className="text-center text-xs font-semibold text-ink-muted py-6">
+        <Link href="/mcp-console" className="hover:text-spice">MCP &amp; Eval Console</Link>
+      </footer>
     </div>
   );
 }

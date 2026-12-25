@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 139">
+<defs><linearGradient id="blueCity" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#d5e8ff"/><stop offset="1" stop-color="#8ebbf5"/></linearGradient><g id="tower"><path d="M-10 110V41h-3v-4h3v-8h-2Q-12 19 0 12Q12 19 12 29h-2v8h3v4h-3v69Z"/><path d="M0 12V5M-10 29h20M-10 37h20M-10 51h20M-10 55h20M-10 87h20M-10 92h20" fill="none"/><path d="M-4 80V66q4-10 8 0v14Z" fill="#eff6ff"/></g>
+<g id="arch"><path d="M-5 110V91q5-13 10 0v19Z" fill="#eff6ff"/></g></defs>
+<path fill="#dbeafe" d="M0 110v-32l10 -5 10 5v32Z"/>
+<path fill="#dbeafe" d="M15 110v-21l10 -5 10 5v21Z"/>
+<path fill="#dbeafe" d="M30 110v-37l10 -5 10 5v37Z"/>
+<path fill="#dbeafe" d="M45 110v-15l10 -5 10 5v15Z"/>
+<path fill="#dbeafe" d="M60 110v-16l10 -5 10 5v16Z"/>
+<path fill="#dbeafe" d="M75 110v-46l10 -5 10 5v46Z"/>
+<path fill="#dbeafe" d="M90 110v-18l10 -5 10 5v18Z"/>
+<path fill="#dbeafe" d="M105 110v-35l10 -5 10 5v35Z"/>
+<path fill="#dbeafe" d="M120 110v-15l10 -5 10 5v15Z"/>
+<path fill="#dbeafe" d="M135 110v-44l10 -5 10 5v44Z"/>
+<path fill="#dbeafe" d="M150 110v-25l10 -5 10 5v25Z"/>
+<path fill="#dbeafe" d="M165 110v-14l10 -5 10 5v14Z"/>
+<path fill="#dbeafe" d="M180 110v-17l10 -5 10 5v17Z"/>
+<path fill="#dbeafe" d="M195 110v-39l10 -5 10 5v39Z"/>
+<path fill="#dbeafe" d="M210 110v-38l10 -5 10 5v38Z"/>
+<path fill="#dbeafe" d="M225 110v-16l10 -5 10 5v16Z"/>
+<path fill="#dbeafe" d="M240 110v-27l10 -5 10 5v27Z"/>
+<path fill="#dbeafe" d="M255 110v-17l10 -5 10 5v17Z"/>
+<path fill="#dbeafe" d="M270 110v-39l10 -5 10 5v39Z"/>
+<path fill="#dbeafe" d="M285 110v-15l10 -5 10 5v15Z"/>
+<path fill="#dbeafe" d="M300 110v-19l10 -5 10 5v19Z"/>
+<path fill="#dbeafe" d="M315 110v-26l10 -5 10 5v26Z"/>
+<path fill="#dbeafe" d="M330 110v-15l10 -5 10 5v15Z"/>
+<path fill="#dbeafe" d="M345 110v-37l10 -5 10 5v37Z"/>
+<path fill="#dbeafe" d="M360 110v-15l10 -5 10 5v15Z"/>
+<path fill="#dbeafe" d="M375 110v-26l10 -5 10 5v26Z"/>
+<path fill="#dbeafe" d="M390 110v-14l10 -5 10 5v14Z"/>
+<path fill="#dbeafe" d="M405 110v-20l10 -5 10 5v20Z"/>
+<path fill="#dbeafe" d="M420 110v-30l10 -5 10 5v30Z"/>
+<path fill="#dbeafe" d="M435 110v-38l10 -5 10 5v38Z"/>
+<path fill="#dbeafe" d="M450 110v-21l10 -5 10 5v21Z"/>
+<path fill="#dbeafe" d="M465 110v-46l10 -5 10 5v46Z"/>
+<path fill="#dbeafe" d="M480 110v-19l10 -5 10 5v19Z"/>
+<path fill="#dbeafe" d="M495 110v-31l10 -5 10 5v31Z"/>
+<path fill="#dbeafe" d="M510 110v-23l10 -5 10 5v23Z"/>
+<path fill="#dbeafe" d="M525 110v-18l10 -5 10 5v18Z"/>
+<path fill="#dbeafe" d="M540 110v-24l10 -5 10 5v24Z"/>
+<path fill="#dbeafe" d="M555 110v-35l10 -5 10 5v35Z"/>
+<path fill="#dbeafe" d="M570 110v-18l10 -5 10 5v18Z"/>
+<path fill="#dbeafe" d="M585 110v-16l10 -5 10 5v16Z"/>
+<path fill="#dbeafe" d="M600 110v-15l10 -5 10 5v15Z"/>
+<path fill="#dbeafe" d="M615 110v-25l10 -5 10 5v25Z"/>
+<path fill="#dbeafe" d="M630 110v-43l10 -5 10 5v43Z"/>
+<path fill="#dbeafe" d="M645 110v-46l10 -5 10 5v46Z"/>
+<path fill="#dbeafe" d="M660 110v-39l10 -5 10 5v39Z"/>
+<path fill="#dbeafe" d="M675 110v-32l10 -5 10 5v32Z"/>
+<path fill="#dbeafe" d="M690 110v-41l10 -5 10 5v41Z"/>
+<path fill="#dbeafe" d="M705 110v-41l10 -5 10 5v41Z"/>
+<path fill="#dbeafe" d="M720 110v-35l10 -5 10 5v35Z"/>
+<path fill="#dbeafe" d="M735 110v-31l10 -5 10 5v31Z"/>
+<path fill="#dbeafe" d="M750 110v-27l10 -5 10 5v27Z"/>
+<path fill="#dbeafe" d="M765 110v-23l10 -5 10 5v23Z"/>
+<path fill="#dbeafe" d="M780 110v-27l10 -5 10 5v27Z"/>
+<path fill="#dbeafe" d="M795 110v-17l10 -5 10 5v17Z"/>
+<path fill="#dbeafe" d="M810 110v-31l10 -5 10 5v31Z"/>
+<path fill="#dbeafe" d="M825 110v-45l10 -5 10 5v45Z"/>
+<path fill="#dbeafe" d="M840 110v-43l10 -5 10 5v43Z"/>
+<path fill="#dbeafe" d="M855 110v-33l10 -5 10 5v33Z"/>
+<path fill="#dbeafe" d="M870 110v-40l10 -5 10 5v40Z"/>
+<path fill="#dbeafe" d="M885 110v-30l10 -5 10 5v30Z"/>
+<path fill="#dbeafe" d="M900 110v-16l10 -5 10 5v16Z"/>
+<path fill="#dbeafe" d="M915 110v-19l10 -5 10 5v19Z"/>
+<path fill="#dbeafe" d="M930 110v-44l10 -5 10 5v44Z"/>
+<path fill="#dbeafe" d="M945 110v-38l10 -5 10 5v38Z"/>
+<path fill="#dbeafe" d="M960 110v-22l10 -5 10 5v22Z"/>
+<path fill="#dbeafe" d="M975 110v-33l10 -5 10 5v33Z"/>
+<path fill="#dbeafe" d="M990 110v-21l10 -5 10 5v21Z"/>
+<path fill="#dbeafe" d="M1005 110v-43l10 -5 10 5v43Z"/>
+<path fill="#dbeafe" d="M1020 110v-38l10 -5 10 5v38Z"/>
+<path fill="#dbeafe" d="M1035 110v-14l10 -5 10 5v14Z"/>
+<path fill="#dbeafe" d="M1050 110v-16l10 -5 10 5v16Z"/>
+<path fill="#dbeafe" d="M1065 110v-32l10 -5 10 5v32Z"/>
+<path fill="#dbeafe" d="M1080 110v-33l10 -5 10 5v33Z"/>
+<path fill="#dbeafe" d="M1095 110v-34l10 -5 10 5v34Z"/>
+<path fill="#dbeafe" d="M1110 110v-43l10 -5 10 5v43Z"/>
+<path fill="#dbeafe" d="M1125 110v-41l10 -5 10 5v41Z"/>
+<path fill="#dbeafe" d="M1140 110v-16l10 -5 10 5v16Z"/>
+<path fill="#dbeafe" d="M1155 110v-17l10 -5 10 5v17Z"/>
+<path fill="#dbeafe" d="M1170 110v-29l10 -5 10 5v29Z"/>
+<path fill="#dbeafe" d="M1185 110v-42l10 -5 10 5v42Z"/>
+<path fill="#dbeafe" d="M1200 110v-16l10 -5 10 5v16Z"/>
+<path fill="#dbeafe" d="M1215 110v-15l10 -5 10 5v15Z"/>
+<path fill="#dbeafe" d="M1230 110v-31l10 -5 10 5v31Z"/>
+<path fill="#dbeafe" d="M1245 110v-40l10 -5 10 5v40Z"/>
+<path fill="#dbeafe" d="M1260 110v-30l10 -5 10 5v30Z"/>
+<path fill="#dbeafe" d="M1275 110v-36l10 -5 10 5v36Z"/>
+<path fill="#dbeafe" d="M1290 110v-34l10 -5 10 5v34Z"/>
+<path fill="#dbeafe" d="M1305 110v-13l10 -5 10 5v13Z"/>
+<path fill="#dbeafe" d="M1320 110v-41l10 -5 10 5v41Z"/>
+<path fill="#dbeafe" d="M1335 110v-34l10 -5 10 5v34Z"/>
+<path fill="#dbeafe" d="M1350 110v-22l10 -5 10 5v22Z"/>
+<path fill="#dbeafe" d="M1365 110v-19l10 -5 10 5v19Z"/>
+<path fill="#dbeafe" d="M1380 110v-43l10 -5 10 5v43Z"/>
+<path fill="#dbeafe" d="M1395 110v-15l10 -5 10 5v15Z"/>
+<path fill="#dbeafe" d="M1410 110v-25l10 -5 10 5v25Z"/>
+<path fill="#dbeafe" d="M1425 110v-30l10 -5 10 5v30Z"/>
+<g transform="translate(120,0)" fill="url(#blueCity)" stroke="#3979d6" stroke-width="1.3" stroke-linejoin="round"><title>Bengaluru</title><path d="M-77 110V65H-24V49H-15Q-19 31 0 22Q19 31 15 49H24V65H77V110Z M-39 66L0 47L39 66Z"/>
+<use href="#tower" transform="translate(-71 34.10000000000001) scale(1 0.69)"/>
+<use href="#tower" transform="translate(-43 34.10000000000001) scale(1 0.69)"/>
+<use href="#tower" transform="translate(43 34.10000000000001) scale(1 0.69)"/>
+<use href="#tower" transform="translate(71 34.10000000000001) scale(1 0.69)"/>
+<use href="#arch" x="-48"/>
+<use href="#arch" x="-32"/>
+<use href="#arch" x="-16"/>
+<use href="#arch" x="0"/>
+<use href="#arch" x="16"/>
+<use href="#arch" x="32"/>
+<use href="#arch" x="48"/>
+<rect x="-26" y="69" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-18" y="69" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-10" y="69" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-2" y="69" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="6" y="69" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="14" y="69" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="22" y="69" width="4" height="6" rx="2" fill="#eff6ff"/>
+</g>
+<g transform="translate(360,0)" fill="url(#blueCity)" stroke="#3979d6" stroke-width="1.3" stroke-linejoin="round"><title>Chennai</title><path d="M-75 110V76H-28V55H-22V42H-16L0 20L16 42H22V55H28V76H75V110Z M-27 56H27M-75 79H75"/>
+<use href="#tower" transform="translate(-62 6.600000000000006) scale(1 0.94)"/>
+<use href="#tower" transform="translate(62 6.600000000000006) scale(1 0.94)"/>
+<use href="#arch" x="-48"/>
+<use href="#arch" x="-32"/>
+<use href="#arch" x="-16"/>
+<use href="#arch" x="0"/>
+<use href="#arch" x="16"/>
+<use href="#arch" x="32"/>
+<use href="#arch" x="48"/>
+<rect x="-26" y="61" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-18" y="61" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-10" y="61" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-2" y="61" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="6" y="61" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="14" y="61" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="22" y="61" width="4" height="6" rx="2" fill="#eff6ff"/>
+</g>
+<g transform="translate(600,0)" fill="url(#blueCity)" stroke="#3979d6" stroke-width="1.3" stroke-linejoin="round"><title>Delhi</title><path d="M-46 110V92H-38L-32 48H-40V39H-34V28H-24V21H24V28H34V39H40V48H32L38 92H46V110H18V80A18 18 0 0 0 -18 80V110Z M-32 48H32M-34 39H34M-38 92H-19M19 92H38"/>
+<use href="#arch" x="-32"/>
+<use href="#arch" x="32"/>
+<rect x="-26" y="31" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-18" y="31" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-10" y="31" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-2" y="31" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="6" y="31" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="14" y="31" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="22" y="31" width="4" height="6" rx="2" fill="#eff6ff"/>
+</g>
+<g transform="translate(840,0)" fill="url(#blueCity)" stroke="#3979d6" stroke-width="1.3" stroke-linejoin="round"><title>Hyderabad</title><path d="M-48 110V44H48V110H23V90Q23 73 0 61Q-23 73 -23 90V110Z M-45 55H45"/>
+<use href="#tower" transform="translate(-49 0) scale(1 1)"/>
+<use href="#tower" transform="translate(49 0) scale(1 1)"/>
+<use href="#arch" x="-32"/>
+<use href="#arch" x="32"/>
+<rect x="-26" y="46" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-18" y="46" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-10" y="46" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-2" y="46" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="6" y="46" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="14" y="46" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="22" y="46" width="4" height="6" rx="2" fill="#eff6ff"/>
+</g>
+<g transform="translate(1080,0)" fill="url(#blueCity)" stroke="#3979d6" stroke-width="1.3" stroke-linejoin="round"><title>Mumbai</title><path d="M-71 110V68H-37V42H-26Q-28 27 0 14Q28 27 26 42H37V68H71V110H21V79Q21 64 0 56Q-21 64 -21 79V110Z M-37 43H37M-37 49H37"/>
+<use href="#tower" transform="translate(-66 28.6) scale(1 0.74)"/>
+<use href="#tower" transform="translate(-36 28.6) scale(1 0.74)"/>
+<use href="#tower" transform="translate(36 28.6) scale(1 0.74)"/>
+<use href="#tower" transform="translate(66 28.6) scale(1 0.74)"/>
+<use href="#arch" x="-48"/>
+<use href="#arch" x="-32"/>
+<use href="#arch" x="32"/>
+<use href="#arch" x="48"/>
+<rect x="-26" y="34" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-18" y="34" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-10" y="34" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-2" y="34" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="6" y="34" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="14" y="34" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="22" y="34" width="4" height="6" rx="2" fill="#eff6ff"/>
+</g>
+<g transform="translate(1320,0)" fill="url(#blueCity)" stroke="#3979d6" stroke-width="1.3" stroke-linejoin="round"><title>Pune</title><path d="M-84 110V73H-40V61H-25V49H-38L0 31L38 49H25V61H40V73H84V110Z M-25 49H25M-40 61H40M-84 74H84M0 31V12L17 18L0 21"/>
+<use href="#tower" transform="translate(-78 50.599999999999994) scale(1 0.54)"/>
+<use href="#tower" transform="translate(78 50.599999999999994) scale(1 0.54)"/>
+<use href="#arch" x="-48"/>
+<use href="#arch" x="-32"/>
+<use href="#arch" x="-16"/>
+<use href="#arch" x="0"/>
+<use href="#arch" x="16"/>
+<use href="#arch" x="32"/>
+<use href="#arch" x="48"/>
+<rect x="-26" y="64" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-18" y="64" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-10" y="64" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="-2" y="64" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="6" y="64" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="14" y="64" width="4" height="6" rx="2" fill="#eff6ff"/>
+<rect x="22" y="64" width="4" height="6" rx="2" fill="#eff6ff"/>
+</g>
+<path stroke="#93baf0" stroke-width="4" d="M0 110H1440"/><g fill="#174b99" font-family="Arial,sans-serif" font-size="13" font-weight="600" text-anchor="middle"><text x="120" y="130">Bengaluru</text><text x="360" y="130">Chennai</text><text x="600" y="130">Delhi</text><text x="840" y="130">Hyderabad</text><text x="1080" y="130">Mumbai</text><text x="1320" y="130">Pune</text></g></svg>

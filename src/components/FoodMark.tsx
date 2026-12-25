@@ -16,12 +16,12 @@ export function FssaiMark({
     ? "border-cardamom"
     : isEgg
       ? "border-saffron"
-      : "border-spice";
+      : "border-danger";
   const dotColor = isVeg
     ? "bg-cardamom"
     : isEgg
       ? "bg-saffron"
-      : "bg-spice";
+      : "bg-danger";
   const title = isVeg ? "Vegetarian" : isEgg ? "Contains Egg" : "Non-vegetarian";
 
   return (
@@ -38,7 +38,7 @@ export function FssaiMark({
         <span className={cn("h-2 w-2 rounded-full", dotColor)} />
       ) : (
         <span
-          className="h-0 w-0 border-x-[4px] border-b-[7px] border-x-transparent border-b-spice"
+          className="h-0 w-0 border-x-[4px] border-b-[7px] border-x-transparent border-b-danger"
           aria-hidden="true"
         />
       )}
@@ -73,7 +73,7 @@ export function SpiceMeter({ level }: { level: number }) {
           key={i}
           className={cn(
             "h-3 w-3",
-            i < clamped ? "fill-spice text-spice" : "text-border-strong"
+            i < clamped ? "fill-orange-500 text-orange-500" : "text-border-strong"
           )}
           aria-hidden="true"
         />

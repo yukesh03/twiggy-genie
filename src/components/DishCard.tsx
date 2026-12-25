@@ -3,7 +3,19 @@
 import { Clock, Plus, ShieldBan, Star } from "lucide-react";
 import type { EvaluatedDish } from "@/lib/types";
 import { FssaiMark, JainBadge, SpiceMeter } from "./FoodMark";
+import { FoodArt } from "./FoodArt";
 import { cn } from "@/lib/utils";
+
+function reasonLabel(reason: string) {
+  if (reason === "restaurant:closed") return "Restaurant closed";
+  if (reason === "diet:not_jain_friendly") return "Not Jain-friendly";
+  if (reason.startsWith("diet:")) return "Doesn’t match your diet";
+  if (reason.startsWith("allergen:")) {
+    const name = reason.slice(9).replace(/_name_match$/, "").replaceAll("_", " ");
+    return "Allergen alert · " + name;
+  }
+  return reason;
+}
 
 export function DishCard({
   dish,
@@ -22,21 +34,22 @@ export function DishCard({
   return (
     <div
       className={cn(
-        "flex flex-col justify-between rounded-2xl border bg-white p-3.5 transition-colors",
+        "dish-tile flex min-w-0 flex-col justify-between overflow-hidden rounded-2xl border bg-white p-3",
         blocked
           ? "border-border/80 bg-surface-subtle/50 opacity-85"
           : "border-border hover:border-border-strong"
       )}
     >
       <div className="space-y-2">
+        <FoodArt name={dish.name} />
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <FssaiMark vegType={dish.vegType} />
-            <h4 className="truncate font-medium text-ink text-[14px]">
+            <h4 className="font-display text-[15px] leading-tight font-bold text-ink">
               {dish.name}
             </h4>
           </div>
-          <span className="shrink-0 font-mono text-[13.5px] font-semibold text-ink tabular-nums">
+          <span className="shrink-0 font-display text-[15px] font-extrabold text-spice tabular-nums">
             ₹{dish.price}
           </span>
         </div>
@@ -44,7 +57,7 @@ export function DishCard({
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-ink-muted">
           {!compact && <span className="truncate">{dish.restaurantName}</span>}
           <span className="inline-flex items-center gap-1 tabular-nums">
-            <Star className="h-3 w-3 fill-saffron text-saffron" aria-hidden="true" />
+            <Star className="h-3 w-3 fill-amber-400 text-amber-500" aria-hidden="true" />
             {dish.rating.toFixed(1)}
           </span>
           <span
@@ -72,31 +85,32 @@ export function DishCard({
         )}
 
         {blocked && (
-          <div className="flex items-center gap-1.5 rounded-lg bg-spice-soft px-2 py-1 text-[11px] font-medium text-spice">
+          <div className="flex items-center gap-1.5 rounded-lg bg-danger-soft px-2 py-1 text-[11px] font-medium text-danger">
             <ShieldBan className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">
+            <span>
               {isClosed
                 ? "Restaurant closed"
-                : dish.blockedReasons.join(", ")}
+                : dish.blockedReasons.map(reasonLabel).join(" · ")}
             </span>
           </div>
         )}
       </div>
 
       {onAdd && (
-        <div className="mt-3 flex items-center justify-between gap-2 pt-2 border-t border-border/60">
-          <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+        <div className="mt-2 flex items-center justify-between gap-2 pt-2 border-t border-border/60">
+          <span className="font-medium text-[11px] text-ink-muted tabular-nums">
             est. ₹{dish.estimatedTotalWithDelivery} total
           </span>
           <button
             type="button"
             disabled={blocked || adding}
+            aria-label={blocked ? "Blocked " + dish.name : "Add " + dish.name}
             onClick={() => onAdd(dish)}
             className={cn(
               "inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors",
               blocked
                 ? "cursor-not-allowed bg-surface-subtle text-ink-muted"
-                : "bg-spice text-white hover:bg-spice-dark"
+                : "bg-lime-pop text-ink hover:bg-lime-300"
             )}
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />

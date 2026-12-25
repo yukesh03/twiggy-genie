@@ -12,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { OrderStatus, OrderView } from "@/lib/types";
+import { FoodArt } from "./FoodArt";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
 const STAGES: Array<{
@@ -141,11 +142,11 @@ export function LiveOrderTracker({
           : 12;
 
   return (
-    <div className="my-3 overflow-hidden rounded-2xl border border-border bg-white">
+    <div className="order-tracker my-3 overflow-hidden rounded-2xl border border-border bg-white">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-canvas/60 px-4 py-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs font-semibold text-ink">
               {order.id}
             </span>
@@ -153,7 +154,7 @@ export function LiveOrderTracker({
               className={cn(
                 "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
                 cancelled
-                  ? "bg-spice-soft text-spice"
+                  ? "bg-danger-soft text-danger"
                   : delivered
                     ? "bg-cardamom-soft text-cardamom"
                     : "bg-saffron-soft text-saffron"
@@ -166,7 +167,7 @@ export function LiveOrderTracker({
             </span>
           </div>
           <p className="mt-0.5 text-xs text-ink-muted">
-            {order.restaurantName} · ₹{order.total} · {order.items.reduce((s, i) => s + i.quantity, 0)} item(s)
+            {order.restaurantName} · ₹{order.total} · {order.items.reduce((s, i) => s + i.quantity, 0)} {order.items.length === 1 && order.items[0].quantity === 1 ? "item" : "items"}
           </p>
         </div>
 
@@ -187,6 +188,15 @@ export function LiveOrderTracker({
         </div>
       </div>
 
+      <div className="order-lines">
+        {order.items.map(item => (
+          <div key={item.dishId}>
+            <FoodArt name={item.name} />
+            <span>{item.quantity} × {item.name}</span>
+            <strong>₹{item.lineTotal}</strong>
+          </div>
+        ))}
+      </div>
       {/* Progress Stepper */}
       {!cancelled && (
         <div className="px-4 py-4">
@@ -236,7 +246,7 @@ export function LiveOrderTracker({
                   y1="17"
                   x2="332"
                   y2="17"
-                  stroke="#d3c8b6"
+                  stroke="#cbd8ec"
                   strokeWidth="3"
                   strokeDasharray="6 5"
                   strokeLinecap="round"
@@ -246,17 +256,17 @@ export function LiveOrderTracker({
                   y1="17"
                   x2={28 + (304 * riderPct) / 100}
                   y2="17"
-                  stroke="#0d7a5f"
+                  stroke="#125ff6"
                   strokeWidth="3"
                   strokeLinecap="round"
                 />
-                <circle cx="28" cy="17" r="6" fill="#172026" />
-                <circle cx="332" cy="17" r="6" fill="#0d7a5f" />
+                <circle cx="28" cy="17" r="6" fill="#08193d" />
+                <circle cx="332" cy="17" r="6" fill="#125ff6" />
                 <circle
                   cx={28 + (304 * riderPct) / 100}
                   cy="17"
                   r="8"
-                  fill="#e23d1f"
+                  fill="#92e314"
                   stroke="#ffffff"
                   strokeWidth="2.5"
                 />

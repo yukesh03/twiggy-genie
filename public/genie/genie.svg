@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 106" fill="none">
+ <defs>
+  <linearGradient id="case" x2=".28" y2="1"><stop stop-color="#fff"/><stop offset=".63" stop-color="#edf6ff"/><stop offset="1" stop-color="#9abdfa"/></linearGradient>
+  <linearGradient id="ear" x2=".2" y2="1"><stop stop-color="#edff91"/><stop offset=".4" stop-color="#b9f821"/><stop offset="1" stop-color="#75ba00"/></linearGradient>
+  <linearGradient id="screen" x2=".45" y2="1"><stop stop-color="#1768e8"/><stop offset=".5" stop-color="#09275f"/><stop offset="1" stop-color="#071946"/></linearGradient>
+  <radialGradient id="eye"><stop stop-color="#eaffff"/><stop offset="1" stop-color="#4df6ff"/></radialGradient>
+ </defs>
+ <path d="M56 30V15" stroke="#1747aa" stroke-width="5"/>
+ <path d="M54 20Q38 19 39 6Q55 6 54 20M57 19Q57 1 79 2Q77 19 57 19" fill="url(#ear)" stroke="#85c216" stroke-width="1.2"/>
+ <path fill="url(#ear)" d="M20 54Q12 43 2 46Q0 73 19 76M92 54Q100 43 110 46Q112 73 93 76"/>
+ <rect x="42" y="87" width="28" height="16" rx="8" fill="#1955da"/>
+ <rect x="12" y="23" width="88" height="72" rx="34" fill="url(#case)" stroke="#b8d0f6" stroke-width="1.7"/>
+ <rect x="18" y="37" width="76" height="51" rx="24" fill="url(#screen)" stroke="#fff" stroke-width="2.7"/>
+ <path d="M28 49Q35 40 51 42" stroke="white" stroke-opacity=".29" stroke-linecap="round" stroke-width="3"/>
+ <g fill="url(#eye)"><rect x="34" y="53" width="10" height="15" rx="5"/><rect x="68" y="53" width="10" height="15" rx="5"/></g>
+ <path d="M49 70Q56 78 63 70" stroke="#c4ff43" stroke-width="3.7" stroke-linecap="round"/>
+</svg>

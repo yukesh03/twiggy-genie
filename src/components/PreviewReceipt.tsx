@@ -145,7 +145,7 @@ export function PreviewReceipt({
           <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-spice" aria-hidden="true" />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 font-medium text-ink">
-              <span className="truncate">{preview.delivery_address}</span>
+              <span className="break-words">{preview.delivery_address}</span>
               <Lock className="h-3 w-3 shrink-0 text-cardamom" aria-label="Address locked to profile" />
             </div>
             <div className="tabular-nums">
@@ -195,6 +195,7 @@ export function PreviewReceipt({
             {onCancel && (
               <button
                 type="button"
+                aria-label="Cancel preview"
                 onClick={onCancel}
                 className="inline-flex items-center justify-center rounded-full border border-border px-3 py-2 text-xs font-medium text-ink-muted hover:bg-surface-subtle hover:text-ink"
               >

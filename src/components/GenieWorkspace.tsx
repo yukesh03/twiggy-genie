@@ -8,6 +8,13 @@ import { DefaultChatTransport } from "ai";
 import {
   AlertTriangle,
   ArrowRight,
+  Link2,
+  MapPin,
+  Flame,
+  Leaf,
+  History,
+  Utensils,
+  Search,
   Clock,
   CloudRain,
   RotateCcw,
@@ -32,6 +39,7 @@ import type { WeatherContext } from "@/lib/suggestions";
 import type { PreferenceSummary } from "@/lib/preferences";
 import { allergenLabel, dietLabel } from "@/lib/guardrails";
 import { SidebarNav, BrandMark } from "./AppShell";
+import { Welcome } from "./Welcome";
 import { CartPanel } from "./CartPanel";
 import { ToolTraceCard } from "./ToolTraceCard";
 import { MarkdownText } from "./MarkdownText";
@@ -87,6 +95,10 @@ export function GenieWorkspace({
   const router = useRouter();
   const [user, setUser] = useState<UserProfile | null>(initialUser);
   const [cart, setCart] = useState<CartView | null>(null);
+  // Associate the displayed recommendations with the profile that requested them.
+  // A slower guest response must never replace the signed-in user's suggestions.
+  const suggestionsRequest = useRef(0);
+  const [suggestionsFor, setSuggestionsFor] = useState<UserProfile | null>(null);
   const [weather, setWeather] = useState<WeatherContext | null>(null);
   const [preferences, setPreferences] = useState<PreferenceSummary | null>(null);
   const [quickPrompts, setQuickPrompts] = useState<string[]>([]);
@@ -129,6 +141,7 @@ export function GenieWorkspace({
   }, [user]);
 
   const refreshSuggestions = useCallback(async () => {
+    const request = ++suggestionsRequest.current;
     const cityParam = user ? "" : "?city=Bengaluru";
     const res = await fetch(`/api/suggestions${cityParam}`, { cache: "no-store" });
     if (res.ok) {
@@ -138,6 +151,8 @@ export function GenieWorkspace({
         quickPrompts?: string[];
         preferences?: PreferenceSummary | null;
       };
+      if (request !== suggestionsRequest.current) return;
+      setSuggestionsFor(user);
       if (json.weather) setWeather(json.weather);
       if (json.dishes) setSuggestedDishes(json.dishes);
       if (json.quickPrompts) setQuickPrompts(json.quickPrompts);
@@ -347,105 +362,8 @@ export function GenieWorkspace({
   // Unauthenticated Welcome / Incognito Quick-Start View
   if (!user) {
     return (
-      <div className="min-h-screen bg-canvas">
-        <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
-          <BrandMark />
-          <div className="flex items-center gap-3">
-            <Link
-              href="/browse"
-              className="hidden text-sm font-medium text-ink-muted hover:text-ink sm:inline"
-            >
-              Browse 120 kitchens
-            </Link>
-            <Link
-              href="/mcp-console"
-              className="hidden text-sm font-medium text-ink-muted hover:text-ink sm:inline"
-            >
-              MCP & Safety
-            </Link>
-            <Link
-              href="/login"
-              className="rounded-full bg-ink px-4 py-2 text-xs font-semibold text-white hover:bg-ink/90"
-            >
-              Sign in / Sign up
-            </Link>
-          </div>
-        </header>
-
-        <main className="mx-auto grid max-w-6xl gap-10 px-6 py-10 lg:grid-cols-[1.15fr_0.85fr] lg:items-center lg:py-16">
-          <div className="space-y-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-cardamom/25 bg-cardamom-soft px-3 py-1 text-xs font-semibold text-cardamom">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              Live MCP Server at /mcp · 120 Restaurants · 3,000 Dishes
-            </div>
-
-            <h1 className="font-display text-4xl font-extrabold leading-[1.08] tracking-tight text-ink sm:text-5xl">
-              Order food from any AI assistant, safely every time.
-            </h1>
-
-            <p className="max-w-xl text-base leading-relaxed text-ink-muted">
-              Twiggy Genie exposes a Streamable HTTP MCP server and a streaming web concierge with diet, allergen, ₹2,000 re-confirmation, single-use confirmation ID, and prompt-injection guardrails enforced directly in code.
-            </p>
-
-            <div className="space-y-2.5 pt-2">
-              <div className="text-xs font-semibold text-ink-muted">
-                Jump right in with a pre-seeded safety profile:
-              </div>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                {DEMO_PRESETS.map((preset) => (
-                  <button
-                    key={preset.email}
-                    type="button"
-                    disabled={demoLoadingEmail !== null}
-                    onClick={() => handleDemoLogin(preset)}
-                    className="group flex flex-col justify-between rounded-2xl border border-border bg-white p-3.5 text-left transition-colors hover:border-spice"
-                  >
-                    <div>
-                      <div className="font-semibold text-sm text-ink group-hover:text-spice">
-                        {demoLoadingEmail === preset.email ? "Signing in..." : preset.label}
-                      </div>
-                      <div className="mt-1 inline-block rounded-full bg-cardamom-soft px-2 py-0.5 text-[10.5px] font-semibold text-cardamom">
-                        {preset.badge}
-                      </div>
-                      <div className="mt-1.5 text-[11px] leading-snug text-ink-muted">
-                        {preset.detail}
-                      </div>
-                    </div>
-                    <div className="mt-3 flex items-center gap-1 text-xs font-semibold text-spice">
-                      Launch <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-3 pt-1">
-              <Link
-                href="/login?tab=signup"
-                className="inline-flex items-center gap-1.5 rounded-full bg-spice px-5 py-2.5 text-sm font-semibold text-white hover:bg-spice-dark"
-              >
-                Create custom account
-              </Link>
-              <Link
-                href="/mcp-console"
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-5 py-2.5 text-sm font-semibold text-ink hover:bg-surface-subtle"
-              >
-                Inspect MCP & Injection Lab
-              </Link>
-            </div>
-          </div>
-
-          {/* Right: Signature Preview Ticket Showcase */}
-          <div className="flex flex-col items-center">
-            <div className="w-full max-w-sm">
-              <div className="mb-3 flex items-center justify-between rounded-2xl border border-border bg-white px-4 py-3 text-xs">
-                <span className="font-medium text-ink">
-                  “spicy under ₹300 in 30 min, no peanuts”
-                </span>
-                <span className="rounded-full bg-spice-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-spice">
-                  MCP
-                </span>
-              </div>
+      <Welcome presets={DEMO_PRESETS} loading={demoLoadingEmail} onLaunch={handleDemoLogin} error={toast?.text}>
+        <p className="text-center text-sm text-ink-muted">“Something spicy under ₹300 in 30 minutes, no peanuts.”</p>
               <PreviewReceipt
                 preview={{
                   confirmation_id: "cfm_a8f31c920d4b",
@@ -499,44 +417,79 @@ export function GenieWorkspace({
                   next_step: "Wait for user confirmation",
                 }}
               />
-            </div>
-          </div>
-        </main>
-      </div>
+      </Welcome>
     );
   }
 
+  const currentProfile = suggestionsFor === user;
+  const picks = (
+    <section className="picks" aria-label="Food recommendations">
+      <div className="picks-banner">
+        <div>
+          <span className="flex items-center gap-1.5 text-xs font-bold text-spice">
+            {currentProfile && weather?.isRainy ? <CloudRain size={16}/> : <Sun size={16} />}
+            {user.city} {currentProfile && weather && ` · ${weather.temperatureC}°C`}
+          </span>
+          <h2>On the <em>menu</em></h2>
+          <p>{(currentProfile && weather?.suggestionHeadline) || "Find food from nearby kitchens"}</p>
+        </div>
+        <img src="/genie/biryani.webp" width="190" height="190" alt=""/>
+      </div>
+      <div className="flex items-center justify-between gap-2 my-4">
+        <h3 className="text-lg font-extrabold">Recommended for you</h3>
+        <Link href="/browse" className="inline-flex items-center gap-1 text-xs text-spice font-bold shrink-0">
+          View all <ArrowRight size={15}/>
+        </Link>
+      </div>
+      {currentProfile && suggestedDishes.length ? (
+        <div className="picks-grid">
+          {suggestedDishes.slice(0,6).map(d => (
+            <DishCard key={d.id} dish={d} onAdd={handleAddDishDirect} adding={busyCart}/>
+          ))}
+        </div>
+      ) : (
+        <Link href="/browse" className="flex items-center justify-center gap-2 rounded-2xl border border-border bg-white p-5 text-sm text-spice font-semibold">
+          <Search size={16}/> Search restaurants in {user.city}
+        </Link>
+      )}
+    </section>
+  );
+  const promptIcons = [Flame, Leaf, Star, History, Utensils, Search];
+  const providerLabel = llmKeyWarning
+    ? "Local planner · Check Gemini key"
+    : llmConfigured ? llmProviderName : "Local demo planner";
+
   return (
-    <div className="flex h-screen overflow-hidden bg-canvas">
+    <div className="workspace flex h-dvh overflow-hidden bg-canvas">
       <SidebarNav
         user={user}
-        weather={weather}
+        weather={currentProfile ? weather : null}
         onEditProfile={() => setShowProfile(true)}
       />
 
       {/* Center Streaming Chat */}
-      <main className="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0">
+      <main className="chat-column flex min-w-0 flex-1 flex-col pb-16 lg:pb-0">
         {/* Top Bar */}
-        <header className="flex items-center justify-between gap-3 border-b border-border bg-white/80 px-4 py-3 backdrop-blur-sm sm:px-6">
+        <header className="chat-bar flex items-center justify-between gap-2 border-b border-border bg-white px-4 py-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <div className="lg:hidden">
               <BrandMark />
             </div>
             <div className="hidden lg:block min-w-0">
               <h1 className="font-display text-lg font-bold leading-tight text-ink">
-                Genie Assistant
+                Genie Chat
               </h1>
-              <p className="truncate text-xs text-ink-muted">
-                {llmKeyWarning
-                  ? "Connected via MCP · Local guardrail planner (check GEMINI_API_KEY)"
-                  : llmConfigured
-                    ? `Connected via MCP · ${llmProviderName}`
-                    : "Connected via MCP · Local guardrail planner (no LLM key configured)"}
+              <p className="truncate text-[11px] text-ink-muted" title={providerLabel}>
+                <span className="status-light" /> MCP · {providerLabel}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setShowProfile(true)} aria-label="Delivery city and preferences"
+              className="hidden lg:flex items-center gap-1 text-xs font-bold text-ink hover:text-spice">
+              <MapPin className="size-4 text-spice"/>{user.city}
+            </button>
             <VoiceOutputToggle
               enabled={voiceOut}
               onToggle={() => setVoiceOut((v) => !v)}
@@ -557,6 +510,7 @@ export function GenieWorkspace({
             )}
             <button
               type="button"
+              aria-label={`Open cart, ${cart?.itemCount ?? 0} items`}
               onClick={() => setMobileCartOpen(true)}
               className="relative inline-flex items-center gap-1.5 rounded-full bg-spice px-3 py-1.5 text-xs font-semibold text-white xl:hidden"
             >
@@ -569,109 +523,69 @@ export function GenieWorkspace({
         {/* Scrollable Chat Stream */}
         <div
           ref={scrollRef}
-          className="flex-1 overflow-y-auto px-4 py-6 sm:px-6"
+          className="chat-stream flex-1 overflow-y-auto px-4 py-5 sm:px-5"
         >
           <div className="mx-auto max-w-3xl space-y-5">
             {messages.length === 0 ? (
-              <div className="space-y-6 pt-2">
-                <div className="space-y-2">
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-ink-muted">
-                    {weather?.isRainy ? (
-                      <CloudRain className="h-3.5 w-3.5 text-cardamom" />
-                    ) : (
-                      <Sun className="h-3.5 w-3.5 text-saffron" />
-                    )}
-                    {weather?.suggestionHeadline ?? `Ready to order in ${user.city}`}
+              <div className="chat-welcome">
+                <div className="hello">
+                  <img src="/genie/genie.svg" width="67" height="64" alt="" />
+                  <div>
+                    <h2>Hi <em>{user.name.split(" ")[0]}</em>, what are you craving?</h2>
+                    <p>Ask in English or Hinglish, or use your mic. I’ll show the total before you confirm.</p>
+                    <small className="lg:hidden text-ink-muted">MCP · {providerLabel}</small>
                   </div>
-                  <h2 className="font-display text-3xl font-extrabold tracking-tight text-ink">
-                    {weather?.greeting ?? "Hungry"}, {user.name.split(" ")[0]}?
-                  </h2>
-                  <p className="text-sm text-ink-muted max-w-xl">
-                    Ask in English, Hinglish, or by voice. Every tool call enforces your{" "}
-                    <strong className="text-ink">{dietLabel(user.diet)}</strong> rule
-                    {user.allergens.length > 0 && (
-                      <>
-                        , blocks{" "}
-                        <strong className="text-ink">
-                          {user.allergens.map(allergenLabel).join(" & ")}
-                        </strong>
-                      </>
-                    )}
-                    , and waits for your explicit “yes” before placing an order.
-                  </p>
                 </div>
+                <button className="diet-summary" type="button" onClick={() => setShowProfile(true)}>
+                  <ShieldCheck size={17}/>
+                  {dietLabel(user.diet)} · ₹{user.budget} budget
+                  {user.allergens.length > 0 && " · No " + user.allergens.map(allergenLabel).join(", ")}
+                  <span>Edit</span>
+                </button>
 
                 {/* G2 Preference memory banner */}
-                {preferences?.summaryLine && (
+                {currentProfile && preferences?.summaryLine && (
                   <button
                     type="button"
                     onClick={() => handleSendText("Order my usual please")}
-                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-cardamom/25 bg-cardamom-soft/60 px-4 py-3 text-left transition-colors hover:bg-cardamom-soft"
+                    className="usual flex w-full items-center justify-between gap-3 rounded-2xl border border-border bg-white px-4 py-3 text-left hover:border-spice"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <Sparkles className="h-4 w-4 shrink-0 text-cardamom" aria-hidden="true" />
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-cardamom">
-                          Memory from past orders
+                          From your last orders
                         </div>
-                        <div className="truncate text-sm font-medium text-ink">
+                        <div className="text-[13px] font-medium text-ink">
                           {preferences.summaryLine}
                         </div>
                       </div>
                     </div>
-                    <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-semibold text-cardamom">
+                    <span className="shrink-0 rounded-full bg-spice-soft px-3 py-1.5 text-xs font-bold text-spice">
                       Reorder
                     </span>
                   </button>
                 )}
 
-                {/* Quick prompt chips */}
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    ...quickPrompts,
-                    "Prawn curry please",
-                    "Order from Spice House 7",
-                    "Order 10 paneer biryanis for the office",
-                  ]
-                    .slice(0, 6)
-                    .map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        onClick={() => handleSendText(prompt)}
-                        className="rounded-full border border-border bg-white px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:border-spice hover:text-spice"
-                      >
-                        {prompt}
-                      </button>
-                    ))}
-                </div>
-
-                {/* Contextual Dish Suggestions */}
-                {suggestedDishes.length > 0 && (
-                  <div className="space-y-3 pt-2">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-display text-base font-bold text-ink">
-                        Safe right now in {user.city}
-                      </h3>
-                      <Link
-                        href="/browse"
-                        className="text-xs font-semibold text-spice hover:underline"
-                      >
-                        View all 3,000 dishes
-                      </Link>
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {suggestedDishes.slice(0, 4).map((d) => (
-                        <DishCard
-                          key={d.id}
-                          dish={d}
-                          onAdd={handleAddDishDirect}
-                          adding={busyCart}
-                        />
-                      ))}
-                    </div>
+                <div>
+                  <h3 className="mb-3 text-base font-bold">Try asking Genie</h3>
+                  <div className="quick-prompts">
+                    {[
+                      ...(currentProfile ? quickPrompts : ["Show top rated safe picks", "What is my usual order?"]),
+                      "Prawn curry please",
+                      "Order from Spice House 7",
+                      "Order 10 paneer biryanis for the office",
+                    ].slice(0, 6).map((prompt, i) => {
+                      const Icon = promptIcons[i];
+                      return (
+                        <button type="button" key={prompt} onClick={() => handleSendText(prompt)}>
+                          <Icon size={17} />{prompt}<ArrowRight size={14}/>
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
+                </div>
+                <div className="inline-picks">{picks}</div>
               </div>
             ) : (
               messages.map((message) => {
@@ -684,8 +598,8 @@ export function GenieWorkspace({
                     <div
                       className={
                         isUser
-                          ? "max-w-[82%] rounded-2xl rounded-br-sm bg-ink px-4 py-2.5 text-[14.5px] text-white"
-                          : "w-full max-w-[96%] space-y-1.5"
+                          ? "max-w-[88%] rounded-2xl rounded-br-sm bg-spice-soft px-4 py-2.5 text-[14.5px] font-medium text-ink"
+                          : "w-full min-w-0 space-y-2"
                       }
                     >
                       {message.parts.map((part, idx) => {
@@ -761,7 +675,7 @@ export function GenieWorkspace({
                                 output={tPart.output}
                               />
                               {restaurantsData && restaurantsData.length > 0 && (
-                                <div className="grid gap-2.5 sm:grid-cols-2">
+                                <div className="chat-grid grid gap-2.5 sm:grid-cols-2">
                                   {restaurantsData.map((r) => (
                                     <div
                                       key={r.id}
@@ -822,7 +736,7 @@ export function GenieWorkspace({
                                       </span>
                                     )}
                                   </div>
-                                  <div className="grid gap-2.5 sm:grid-cols-2">
+                                  <div className="chat-grid grid gap-2.5 sm:grid-cols-2">
                                     {menuObj.dishes.map((d) => (
                                       <DishCard
                                         key={d.id}
@@ -836,7 +750,7 @@ export function GenieWorkspace({
                                 </div>
                               )}
                               {dishesData && dishesData.length > 0 && (
-                                <div className="grid gap-2.5 sm:grid-cols-2">
+                                <div className="chat-grid grid gap-2.5 sm:grid-cols-2">
                                   {dishesData.map((d) => (
                                     <DishCard
                                       key={d.id}
@@ -879,6 +793,9 @@ export function GenieWorkspace({
                 );
               })
             )}
+            {isStreaming && <div role="status" className="flex items-center gap-2 text-xs font-semibold text-spice">
+              <Sparkles className="size-4 animate-pulse"/> Genie is working…
+            </div>}
           </div>
         </div>
 
@@ -919,7 +836,7 @@ export function GenieWorkspace({
         )}
 
         {/* Composer */}
-        <div className="border-t border-border bg-white/90 px-4 py-3 sm:px-6">
+        <div className="composer px-3 pt-2 pb-4 sm:px-5">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -939,7 +856,7 @@ export function GenieWorkspace({
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Try: "spicy under ₹300 in 30 min" or "do paneer biryani banao"'
+              placeholder="Ask Genie for a dish…"
               aria-label="Message Twiggy Genie"
               className="flex-1 rounded-full border border-border bg-canvas px-4 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-spice focus:bg-white focus:outline-none"
             />
@@ -955,8 +872,10 @@ export function GenieWorkspace({
         </div>
       </main>
 
+      <div className="wide-picks">{picks}</div>
+
       {/* Right Persistent Live Cart Rail (Desktop xl+) */}
-      <div className="hidden xl:block w-[348px] shrink-0 border-l border-border bg-canvas/70 p-4">
+      <div className="cart-rail hidden xl:flex shrink-0">
         <CartPanel
           cart={cart}
           userBudget={user.budget}
@@ -970,6 +889,11 @@ export function GenieWorkspace({
           activePreview={activePreview}
           busy={busyCart}
         />
+        <Link href="/mcp-console" className="mcp-link">
+          <Link2 size={21} />
+          <span><b>Connect an assistant</b><small>Claude, ChatGPT or Cursor</small></span>
+          <ArrowRight size={16}/>
+        </Link>
       </div>
 
       {/* Mobile / Tablet Cart Drawer */}
@@ -979,14 +903,14 @@ export function GenieWorkspace({
           onClick={() => setMobileCartOpen(false)}
         >
           <div
-            className="relative h-full w-full max-w-sm bg-canvas p-3"
+            className="cart-drawer relative h-full w-full max-w-sm bg-canvas p-3"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               type="button"
               onClick={() => setMobileCartOpen(false)}
               aria-label="Close cart"
-              className="absolute right-5 top-5 z-10 rounded-full bg-surface-subtle p-1.5 text-ink"
+              className="absolute right-6 top-6 z-10 rounded-full bg-surface-subtle p-1.5 text-ink"
             >
               <X className="h-4 w-4" />
             </button>

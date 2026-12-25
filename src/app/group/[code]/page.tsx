@@ -16,6 +16,7 @@ import {
 import { ALLERGENS, DIETS, type Allergen, type Diet, type EvaluatedDish, type SafeRestaurant } from "@/lib/types";
 import { allergenLabel, dietLabel } from "@/lib/guardrails";
 import { BrandMark } from "@/components/AppShell";
+import { FoodArt } from "@/components/FoodArt";
 import { FssaiMark } from "@/components/FoodMark";
 import { cn } from "@/lib/utils";
 
@@ -178,7 +179,7 @@ export default function GroupOrderPage() {
       <header className="border-b border-border bg-white px-4 py-4 sm:px-6">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
           <BrandMark />
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-surface-subtle px-3 py-1 font-mono text-xs font-semibold text-ink">
               {group.code}
             </span>
@@ -197,7 +198,7 @@ export default function GroupOrderPage() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-6xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[1.35fr_0.85fr]">
+      <main className="group-page mx-auto grid max-w-6xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[1.35fr_0.85fr]">
         {/* Left: Join + Menu Picker */}
         <div className="space-y-5">
           <div className="rounded-2xl border border-border bg-white p-5 space-y-3">
@@ -208,7 +209,7 @@ export default function GroupOrderPage() {
                   {group.restaurant ? `${group.restaurant.name} · ${group.city}` : `Open group cart in ${group.city} — first item sets the restaurant`}
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1 rounded-full bg-cardamom-soft px-2.5 py-1 text-xs font-semibold text-cardamom">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-cardamom-soft px-2.5 py-1 text-xs font-semibold text-cardamom">
                 {group.status === "OPEN" ? <Users className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
                 {group.status}
               </span>
@@ -221,7 +222,7 @@ export default function GroupOrderPage() {
               </span>
               {group.sharedSafetyProfile.combinedAllergens.length > 0 && (
                 <span>
-                  · Group allergens: <strong className="text-spice">{group.sharedSafetyProfile.combinedAllergens.map(allergenLabel).join(", ")}</strong>
+                  Group allergens: <strong className="text-spice">{group.sharedSafetyProfile.combinedAllergens.map(allergenLabel).join(", ")}</strong>
                 </span>
               )}
             </div>
@@ -344,12 +345,13 @@ export default function GroupOrderPage() {
                 {menu.slice(0, 18).map((d) => (
                   <div
                     key={d.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-border bg-canvas/50 p-3"
+                    className="group-dish flex items-center justify-between gap-2 rounded-xl border border-border bg-canvas/50 p-3"
                   >
+                    <FoodArt name={d.name} />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <FssaiMark vegType={d.vegType} />
-                        <span className="truncate text-xs font-semibold text-ink">
+                        <span className="text-xs font-semibold text-ink">
                           {d.name}
                         </span>
                       </div>

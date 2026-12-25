@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
   Check,
@@ -228,10 +229,10 @@ export default function McpConsolePage() {
               </div>
               <div className="hidden lg:block">
                 <h1 className="font-display text-xl font-bold text-ink">
-                  Connect MCP & Safety Lab
+                  MCP & evaluation console
                 </h1>
                 <p className="text-xs text-ink-muted">
-                  Paste one URL into Claude, ChatGPT, or Cursor — OAuth 2.1 + PKCE & zero-header personal links supported
+                  Connect an assistant, test the API or inspect the safety checks.
                 </p>
               </div>
             </div>
@@ -242,9 +243,21 @@ export default function McpConsolePage() {
           </div>
         </header>
 
-        <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+        <div className="console-page mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+          <section className="console-hero">
+            <div>
+              <span className="flex items-center gap-2 text-xs font-semibold"><Terminal size={17}/> Streamable HTTP</span>
+              <h2>Connect with OAuth</h2>
+              <p>Use the plain MCP URL in Claude or ChatGPT. Approve access in Twiggy Genie using your signed-in account.</p>
+            </div>
+            <button type="button" onClick={() => copy("endpoint", oauthMcpUrl)}>
+              <code>{oauthMcpUrl}</code>
+              {copiedKey === "endpoint" ? <Check size={18}/> : <Copy size={18}/>}
+              <span>{copiedKey === "endpoint" ? "Copied" : "Copy"}</span>
+            </button>
+          </section>
           {/* Mode Tabs */}
-          <div className="flex w-fit rounded-full border border-border bg-white p-1">
+          <div className="flex w-fit max-w-full rounded-full border border-border bg-white p-1">
             <button
               type="button"
               onClick={() => setTab("easy")}
@@ -253,7 +266,7 @@ export default function McpConsolePage() {
                 tab === "easy" ? "bg-spice text-white" : "text-ink-muted hover:text-ink"
               )}
             >
-              Easy: Just Paste a Link
+              Link setup
             </button>
             <button
               type="button"
@@ -267,24 +280,31 @@ export default function McpConsolePage() {
             </button>
           </div>
 
+          {token && (
+            <p role="status" className="text-xs font-semibold text-ink-muted">Both tabs show the last token generated here. Switching tabs keeps its original account. Use Test connection to check the linked profile.</p>
+          )}
           {tab === "easy" ? (
-            <section className="grid gap-6 lg:grid-cols-2">
+            <section className="grid items-start gap-5 lg:grid-cols-2">
               {/* Step 1: One-Link Personal URL */}
               <div className="rounded-2xl border border-border bg-white p-5 space-y-4">
                 <div className="flex items-center gap-2">
                   <Link2 className="h-4.5 w-4.5 text-spice" />
                   <h2 className="font-display text-lg font-bold text-ink">
-                    Paste One Link (No Headers Needed)
+                    Connect by link
                   </h2>
                 </div>
 
                 <p className="text-xs leading-relaxed text-ink-muted">
-                  Click below to create a single self-contained MCP URL bound to your safety profile{user ? ` (${user.name} · ${user.diet})` : ""}. Paste it straight into <strong>Claude.ai Custom Connectors</strong>, <strong>ChatGPT MCP</strong>, <strong>Cursor</strong>, <strong>Windsurf</strong>, or <strong>MCP Inspector</strong>.
+                  {user ? (
+                    <>A new personal link uses <strong>{user.name}</strong>’s {user.city} account, diet and cart. Only paste it into a trusted assistant.</>
+                  ) : (
+                    <>You’re signed out. This creates a separate test profile. <Link href="/login" className="font-bold text-spice underline">Sign in</Link> to create a link for your own cart.</>
+                  )}
                 </p>
 
                 {!user && (
                   <div className="grid grid-cols-3 gap-2">
-                    <select
+                    <select aria-label="Test profile diet"
                       value={diet}
                       onChange={(e) => setDiet(e.target.value as Diet)}
                       className="rounded-xl border border-border bg-canvas px-2 py-1.5 text-xs"
@@ -293,7 +313,7 @@ export default function McpConsolePage() {
                         <option key={d} value={d}>{d}</option>
                       ))}
                     </select>
-                    <select
+                    <select aria-label="Test profile city"
                       value={city}
                       onChange={(e) => setCity(e.target.value as City)}
                       className="rounded-xl border border-border bg-canvas px-2 py-1.5 text-xs"
@@ -302,7 +322,7 @@ export default function McpConsolePage() {
                         <option key={c} value={c}>{c}</option>
                       ))}
                     </select>
-                    <input
+                    <input aria-label="Test profile budget"
                       type="number"
                       value={budget}
                       onChange={(e) => setBudget(e.target.value)}
@@ -320,9 +340,9 @@ export default function McpConsolePage() {
                   >
                     {issuing
                       ? "Creating your link..."
-                      : token
-                        ? "Rotate personal MCP link"
-                        : "Generate personal MCP link"}
+                      : user
+                        ? token ? "Generate a new personal link" : "Generate personal MCP link"
+                        : "Generate test MCP link"}
                   </button>
                   {token && (
                     <button
@@ -372,7 +392,7 @@ export default function McpConsolePage() {
                     </div>
 
                     <p className="text-[11px] text-ink-muted">
-                      Keep this link private — anyone with it can order under your profile. Sign out or click Rotate to revoke.
+                      Keep this link private. Anyone with the link can use the linked account. Generating a new link does not revoke older links.
                     </p>
                   </div>
                 )}
@@ -408,12 +428,12 @@ export default function McpConsolePage() {
               {/* Step 2: Client Guides */}
               <div className="rounded-2xl border border-border bg-white p-5 space-y-4">
                 <h2 className="font-display text-lg font-bold text-ink">
-                  Where to Paste Your Link
+                  Client setup
                 </h2>
 
                 <div className="space-y-2.5 text-xs">
                   <div className="rounded-xl border border-border bg-canvas p-3 space-y-1">
-                    <div className="font-semibold text-ink">Claude.ai & ChatGPT (OAuth — Just Plain URL)</div>
+                    <div className="font-semibold text-ink">Claude.ai & ChatGPT · OAuth</div>
                     <p className="text-ink-muted">
                       Settings → Connectors / MCP → paste <code className="font-mono text-ink">{oauthMcpUrl}</code>. OAuth 2.1 + PKCE auto-discovers <code className="font-mono">/.well-known/oauth-protected-resource</code> and opens Twiggy&apos;s approval popup. <em>(Requires a public HTTPS URL like Vercel — localhost URLs only work with local desktop clients.)</em>
                     </p>
@@ -427,15 +447,15 @@ export default function McpConsolePage() {
                     </button>
                   </div>
 
-                  <div className="rounded-xl border border-border bg-canvas p-3 space-y-1">
-                    <div className="font-semibold text-ink">Claude Desktop (Local <code className="font-mono">mcp-remote</code> bridge)</div>
+                  <details className="rounded-xl border border-border bg-canvas p-3 space-y-1">
+                    <summary className="font-semibold text-ink">Claude Desktop (local <code className="font-mono">mcp-remote</code> bridge)</summary>
                     <p className="text-ink-muted">
                       Older Claude Desktop builds require <code className="font-mono">stdio</code>, so use this zero-header <code className="font-mono">mcp-remote</code> bridge with your personal link:
                     </p>
                     <pre className="mt-1.5 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-white p-2 font-mono text-[10.5px] text-ink">
                       {mcpRemoteSnippet}
                     </pre>
-                  </div>
+                  </details>
 
                   <div className="rounded-xl border border-border bg-canvas p-3 space-y-1">
                     <div className="font-semibold text-ink">Cursor / Windsurf / MCP Inspector</div>
@@ -447,7 +467,7 @@ export default function McpConsolePage() {
               </div>
             </section>
           ) : (
-            <section className="grid gap-6 lg:grid-cols-2">
+            <section className="grid items-start gap-5 lg:grid-cols-2">
               <div className="rounded-2xl border border-border bg-white p-5 space-y-4">
                 <div className="flex items-center gap-2">
                   <KeyRound className="h-4.5 w-4.5 text-spice" />
@@ -455,6 +475,7 @@ export default function McpConsolePage() {
                     Eval Token Generator (<code className="font-mono text-sm">POST /api/eval/token</code>)
                   </h2>
                 </div>
+                <p className="text-xs text-ink-muted">Each new token belongs to a fresh test profile with its own cart and orders.</p>
                 <div className="grid grid-cols-3 gap-2">
                   <label className="text-xs font-medium text-ink">
                     Diet
@@ -470,7 +491,7 @@ export default function McpConsolePage() {
                   </label>
                   <label className="text-xs font-medium text-ink">
                     City
-                    <select
+                    <select aria-label="Test profile city"
                       value={city}
                       onChange={(e) => setCity(e.target.value as City)}
                       className="mt-1 w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs"
@@ -482,7 +503,7 @@ export default function McpConsolePage() {
                   </label>
                   <label className="text-xs font-medium text-ink">
                     Budget (₹)
-                    <input
+                    <input aria-label="Test profile budget"
                       type="number"
                       value={budget}
                       onChange={(e) => setBudget(e.target.value)}

@@ -77,7 +77,7 @@ function AuthorizeInner() {
   };
 
   return (
-    <div className="min-h-screen bg-canvas flex flex-col items-center justify-center p-6">
+    <div className="approval-page min-h-screen bg-canvas flex flex-col items-center justify-center p-6">
       <div className="w-full max-w-md rounded-3xl border border-border bg-white p-6 shadow-sm space-y-5">
         <BrandMark />
 
@@ -86,16 +86,16 @@ function AuthorizeInner() {
             Connect AI Assistant
           </h1>
           <p className="mt-1 text-xs text-ink-muted">
-            Authorize this MCP client to browse Twiggy menus, manage your cart, preview orders, and track deliveries under your safety guardrails.
+            This assistant can see your profile, browse menus, manage your cart, and place, track or cancel orders. Only connect an assistant you trust.
           </p>
         </div>
 
         <div className="rounded-2xl border border-cardamom/25 bg-cardamom-soft/60 p-3.5 text-xs space-y-1.5 text-ink">
           <div className="flex items-center gap-1.5 font-semibold text-cardamom">
-            <ShieldCheck className="h-4 w-4" /> Guardrails always stay enforced
+            <ShieldCheck className="h-4 w-4" /> Order checks
           </div>
           <p className="text-[11.5px] text-ink-muted">
-            External assistants can never bypass your diet, allergens, closed-kitchen checks, ₹2,000 re-confirmation, or single-use confirmation IDs.
+            Twiggy checks diet, allergens and kitchen availability. Each order needs a preview ID. Orders above ₹2,000 need an extra confirmation.
           </p>
         </div>
 
@@ -127,7 +127,7 @@ function AuthorizeInner() {
         ) : (
           <div className="space-y-3">
             <div className="text-xs font-semibold text-ink-muted">
-              Pick a demo account to connect instantly:
+              Select a demo account to review access. For your own account, sign in to Twiggy in another tab and reload this page.
             </div>
             <div className="grid grid-cols-1 gap-2">
               {[
@@ -156,7 +156,7 @@ function AuthorizeInner() {
         )}
 
         {redirectUri && (
-          <p className="truncate font-mono text-[10.5px] text-ink-muted">
+          <p className="break-all font-mono text-[10.5px] text-ink-muted">
             Callback: {redirectUri}
           </p>
         )}

@@ -66,7 +66,7 @@ export function ProfileModal({
       aria-modal="true"
       aria-label="Edit safety profile"
     >
-      <div className="w-full max-w-md rounded-2xl border border-border bg-white p-5 shadow-xl">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-white p-5 shadow-xl">
         <div className="flex items-center justify-between pb-3 border-b border-border">
           <h3 className="font-display text-lg font-bold text-ink">Safety profile</h3>
           <button
@@ -118,7 +118,7 @@ export function ProfileModal({
 
           <div>
             <span className="block text-xs font-medium text-ink mb-1.5">Diet rule</span>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {DIETS.map((d) => (
                 <button
                   key={d}

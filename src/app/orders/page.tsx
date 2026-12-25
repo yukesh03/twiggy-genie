@@ -52,10 +52,10 @@ export default function OrdersPage() {
               </div>
               <div className="hidden lg:block">
                 <h1 className="font-display text-xl font-bold text-ink">
-                  Orders & Live Tracking
+                  Your orders
                 </h1>
                 <p className="text-xs text-ink-muted">
-                  PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED via SSE
+                  Track your delivery or look back at past meals.
                 </p>
               </div>
             </div>
@@ -70,7 +70,16 @@ export default function OrdersPage() {
           </div>
         </header>
 
-        <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6 space-y-4">
+        <div className="orders-page mx-auto max-w-4xl px-4 py-6 sm:px-6 space-y-4">
+          {user && (
+            <div className="orders-heading">
+              <div>
+                <h2>Your orders <span>{orders.length}</span></h2>
+                <p>{user.name} · {user.city}</p>
+              </div>
+              <Link href="/browse">Browse menu →</Link>
+            </div>
+          )}
           {unauth ? (
             <div className="rounded-2xl border border-border bg-white p-8 text-center">
               <Package className="mx-auto h-8 w-8 text-ink-muted" />

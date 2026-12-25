@@ -18,6 +18,7 @@ import {
   type UserProfile,
 } from "@/lib/types";
 import { SidebarNav, BrandMark } from "@/components/AppShell";
+import { FoodArt } from "@/components/FoodArt";
 import { DishCard } from "@/components/DishCard";
 import { ProfileModal } from "@/components/ProfileModal";
 import { cn } from "@/lib/utils";
@@ -147,10 +148,10 @@ export default function BrowsePage() {
               </div>
               <div className="hidden lg:block">
                 <h1 className="font-display text-xl font-bold text-ink">
-                  Browse Kitchens
+                  Restaurants
                 </h1>
                 <p className="text-xs text-ink-muted">
-                  120 restaurants · 3,000 dishes · Live ETA = prep + distance travel
+                  120 kitchens across 6 cities · Delivery times include preparation
                 </p>
               </div>
             </div>
@@ -163,7 +164,7 @@ export default function BrowsePage() {
           </div>
         </header>
 
-        <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+        <div className="browse-page mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
           {/* Filters */}
           <div className="rounded-2xl border border-border bg-white p-4 space-y-3">
             <div className="grid gap-3 md:grid-cols-4">
@@ -172,7 +173,8 @@ export default function BrowsePage() {
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search restaurant, dish, or Hinglish (teekha, meetha)..."
+                  aria-label="Search restaurants and dishes"
+                  placeholder="Search restaurants or dishes"
                   className="w-full rounded-xl border border-border bg-canvas pl-9 pr-3 py-2 text-sm text-ink"
                 />
               </div>
@@ -215,10 +217,11 @@ export default function BrowsePage() {
                     key={chip.label}
                     type="button"
                     onClick={chip.toggle}
+                    aria-pressed={chip.active}
                     className={cn(
                       "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                       chip.active
-                        ? "border-cardamom bg-cardamom-soft text-cardamom font-semibold"
+                        ? "border-spice bg-spice-soft text-spice font-semibold"
                         : "border-border bg-canvas text-ink-muted hover:text-ink"
                     )}
                   >
@@ -265,24 +268,28 @@ export default function BrowsePage() {
           {loading ? (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="h-36 animate-pulse rounded-2xl border border-border bg-white/70" />
+                <div key={i} className="h-72 animate-pulse rounded-2xl border border-border bg-white/70" />
               ))}
             </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {restaurants.length === 0 && (
+                <p className="col-span-full py-12 text-center text-sm text-ink-muted">No restaurants match. Try another search or adjust the filters.</p>
+              )}
               {restaurants.map((r) => (
                 <button
                   key={r.id}
                   type="button"
                   onClick={() => openMenu(r)}
                   className={cn(
-                    "flex flex-col justify-between rounded-2xl border bg-white p-4 text-left transition-colors",
+                    "kitchen flex min-w-0 flex-col justify-between rounded-2xl border bg-white p-4 text-left overflow-hidden",
                     r.isOpen
                       ? "border-border hover:border-spice"
                       : "border-border/70 bg-surface-subtle/50 opacity-85"
                   )}
                 >
                   <div className="space-y-2">
+                    <FoodArt name={r.cuisine} kitchen={r.id} />
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -301,7 +308,7 @@ export default function BrowsePage() {
                             </span>
                           )}
                         </div>
-                        <h3 className="mt-0.5 truncate font-display text-base font-bold text-ink">
+                        <h3 className="mt-0.5 font-display text-lg font-bold text-ink">
                           {r.name}
                         </h3>
                       </div>
@@ -390,11 +397,13 @@ export default function BrowsePage() {
               </button>
             </div>
 
+            {toast && <div role="status" className={cn("p-2 text-center text-xs font-bold", toast.ok ? "bg-cardamom-soft text-cardamom" : "bg-danger-soft text-danger")}>{toast.text}</div>}
             <div className="flex-1 overflow-y-auto p-5">
               {menuLoading ? (
                 <p className="text-sm text-ink-muted">Loading menu...</p>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
+                  {displayedDishes.length === 0 && <p className="col-span-full text-sm">No dishes match this selection.</p>}
                   {displayedDishes.map((d) => (
                     <DishCard key={d.id} dish={d} onAdd={handleAdd} compact />
                   ))}
