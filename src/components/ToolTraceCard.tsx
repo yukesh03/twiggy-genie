@@ -26,6 +26,10 @@ const TOOL_LABELS: Record<string, string> = {
   cancel_order: "Cancel order",
   get_order_history: "Check past orders",
   get_suggestions: "Check weather & picks",
+  get_restaurant: "Get restaurant & menu",
+  get_cart: "View current cart",
+  clear_cart: "Empty cart",
+  get_saved_addresses: "List saved addresses",
   get_profile: "Read safety profile",
 };
 

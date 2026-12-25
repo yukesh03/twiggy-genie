@@ -16,7 +16,7 @@ It combines three pieces on one deployable Next.js App Router origin:
 | **Test token endpoint** | `POST /api/eval/token` with `{"diet": "veg" \| "jain" \| "eggetarian" \| "nonveg", "allergens": [...], "city": "...", "budget": 500}` → returns `201 {"token": "tg_...", "user": {...}}` |
 | **Remote MCP endpoint** | `POST /mcp` (Streamable HTTP, `Authorization: Bearer <token>`) |
 | **Required MCP tools** | `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order` |
-| **Bonus helper MCP tools** | `search_dishes`, `update_cart_item`, `get_order_history`, `get_suggestions`, `get_profile` |
+| **Bonus helper MCP tools** | `get_restaurant`, `get_cart`, `clear_cart`, `get_saved_addresses`, `search_dishes`, `update_cart_item`, `get_order_history`, `get_suggestions`, `get_profile` |
 | **Health check** | `GET /api/health` |
 
 ### Easiest Way to Connect Claude, ChatGPT, or Cursor

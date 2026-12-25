@@ -44,7 +44,7 @@ export async function POST(req: Request) {
       user: toUserProfile(row),
       token,
     });
-    res.cookies.set({ ...buildSessionCookieOptions(expiresAt), value: token });
+    res.cookies.set({ ...buildSessionCookieOptions(expiresAt, req), value: token });
     return res;
   } catch (err) {
     return NextResponse.json(

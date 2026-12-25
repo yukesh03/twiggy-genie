@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE_NAME, revokeToken } from "@/lib/auth";
+import { SESSION_COOKIE_NAME, isHttpsRequest, revokeToken } from "@/lib/auth";
 import { extractBearerToken } from "@/lib/utils";
 
 export const runtime = "nodejs";
@@ -19,7 +19,7 @@ export async function POST(req: Request) {
     value: "",
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isHttpsRequest(req),
     path: "/",
     maxAge: 0,
   });

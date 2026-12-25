@@ -76,16 +76,40 @@ describe("MCP Server & Commerce End-to-End", () => {
     const names = listed.tools.map((t) => t.name);
     for (const required of [
       "search_restaurants",
+      "get_restaurant",
       "get_menu",
       "add_to_cart",
       "view_cart",
+      "get_cart",
+      "clear_cart",
       "preview_order",
       "place_order",
       "track_order",
       "cancel_order",
+      "get_saved_addresses",
     ]) {
       expect(names).toContain(required);
     }
+
+    // Verify the 4 newly added MCP tools end-to-end
+    const rest = await mcp.call("get_restaurant", { restaurant_id: "R001" });
+    expect(rest.isError).toBe(false);
+    expect((rest.data.menu as unknown[]).length).toBe(25);
+
+    const addOne = await mcp.call("add_to_cart", { dish_id: "D0001", quantity: 1 });
+    expect(addOne.isError).toBe(false);
+    const gc = await mcp.call("get_cart", {});
+    expect(gc.isError).toBe(false);
+    expect(((gc.data.cart as { itemCount: number }).itemCount)).toBe(1);
+
+    const cc = await mcp.call("clear_cart", {});
+    expect(cc.isError).toBe(false);
+    expect(((cc.data.cart as { itemCount: number }).itemCount)).toBe(0);
+
+    const addrs = await mcp.call("get_saved_addresses", {});
+    expect(addrs.isError).toBe(false);
+    expect((addrs.data.addresses as unknown[]).length).toBeGreaterThanOrEqual(1);
+
     await mcp.close();
   });
 

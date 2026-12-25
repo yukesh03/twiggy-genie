@@ -48,6 +48,7 @@ import { PreviewReceipt } from "./PreviewReceipt";
 import { LiveOrderTracker } from "./LiveOrderTracker";
 import { VoiceMicButton, VoiceOutputToggle, speakText } from "./VoiceControls";
 import { ProfileModal } from "./ProfileModal";
+import { LocationModal } from "./LocationModal";
 
 interface DemoPreset {
   email: string;
@@ -108,6 +109,7 @@ export function GenieWorkspace({
   const [input, setInput] = useState("");
   const [voiceOut, setVoiceOut] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [showLocation, setShowLocation] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [busyCart, setBusyCart] = useState(false);
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -486,9 +488,15 @@ export function GenieWorkspace({
           </div>
 
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setShowProfile(true)} aria-label="Delivery city and preferences"
-              className="hidden lg:flex items-center gap-1 text-xs font-bold text-ink hover:text-spice">
-              <MapPin className="size-4 text-spice"/>{user.city}
+            <button
+              type="button"
+              onClick={() => setShowLocation(true)}
+              aria-label={`Delivery location: ${user.city}`}
+              title={`View geolocation details for ${user.city}`}
+              className="hidden sm:flex items-center gap-1 rounded-full border border-border bg-canvas px-2.5 py-1 text-xs font-bold text-ink hover:border-spice hover:text-spice"
+            >
+              <MapPin className="size-3.5 text-spice" aria-hidden="true" />
+              {user.city}
             </button>
             <VoiceOutputToggle
               enabled={voiceOut}
@@ -647,15 +655,19 @@ export function GenieWorkspace({
                               ? (out.dishes as EvaluatedDish[]).slice(0, 4)
                               : null;
 
+                          const menuList =
+                            toolName === "get_menu" && Array.isArray(out?.dishes)
+                              ? (out.dishes as EvaluatedDish[])
+                              : toolName === "get_restaurant" && Array.isArray(out?.menu)
+                                ? (out.menu as EvaluatedDish[])
+                                : null;
+
                           const menuObj =
-                            toolName === "get_menu" &&
-                            out?.ok &&
-                            out.restaurant &&
-                            Array.isArray(out.dishes)
+                            menuList && out?.ok && out.restaurant
                               ? {
                                   restaurant: out.restaurant as SafeRestaurant,
-                                  dishes: (out.dishes as EvaluatedDish[]).slice(0, 6),
-                                  total: Number(out.total_dishes ?? (out.dishes as unknown[]).length),
+                                  dishes: menuList.slice(0, 6),
+                                  total: Number(out.total_dishes ?? menuList.length),
                                 }
                               : null;
 
@@ -846,11 +858,11 @@ export function GenieWorkspace({
           >
             <VoiceMicButton
               disabled={isStreaming}
-              onTranscript={(text, isFinal) => {
+              onTranscript={(text) => {
                 setInput(text);
-                if (isFinal) {
-                  // Let user review or press Enter; keep voice reliable across accents
-                }
+              }}
+              onSubmitVoice={(finalText) => {
+                handleSendText(finalText);
               }}
             />
             <input
@@ -929,6 +941,19 @@ export function GenieWorkspace({
             />
           </div>
         </div>
+      )}
+
+      {showLocation && (
+        <LocationModal
+          user={user}
+          onClose={() => setShowLocation(false)}
+          onLocationUpdated={(updated) => {
+            setUser(updated);
+            void refreshCart();
+            void refreshSuggestions();
+            showToast("ok", `Delivery location updated to ${updated.city}.`);
+          }}
+        />
       )}
 
       {showProfile && (

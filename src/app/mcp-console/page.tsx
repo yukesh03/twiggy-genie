@@ -79,6 +79,10 @@ const MCP_TOOLS = [
   { name: "place_order", req: true, desc: "Requires valid confirmation_id (+ high_value_confirmed above ₹2,000)." },
   { name: "track_order", req: true, desc: "Live stage progression & interpolated rider coordinates." },
   { name: "cancel_order", req: true, desc: "Allowed only while PLACED or ACCEPTED." },
+  { name: "get_restaurant", req: false, desc: "Get full sanitized restaurant details and its complete evaluated menu." },
+  { name: "get_cart", req: false, desc: "View current cart, pricing, ETA, and guardrail status." },
+  { name: "clear_cart", req: false, desc: "Empty the cart and clear any unused preview confirmation ID." },
+  { name: "get_saved_addresses", req: false, desc: "List locked saved delivery addresses and coordinates." },
   { name: "search_dishes", req: false, desc: "Bonus helper: fast cross-restaurant search with Hinglish synonyms." },
   { name: "update_cart_item", req: false, desc: "Bonus helper: set exact quantity (0 removes) for multi-turn edits." },
   { name: "get_order_history", req: false, desc: "Bonus helper: past orders & G2 taste preferences." },
@@ -447,12 +451,27 @@ export default function McpConsolePage() {
                     </button>
                   </div>
 
-                  <details className="rounded-xl border border-border bg-canvas p-3 space-y-1">
+                  <details open className="rounded-xl border border-border bg-canvas p-3 space-y-2">
                     <summary className="font-semibold text-ink">Claude Desktop (local <code className="font-mono">mcp-remote</code> bridge)</summary>
                     <p className="text-ink-muted">
                       Older Claude Desktop builds require <code className="font-mono">stdio</code>, so use this zero-header <code className="font-mono">mcp-remote</code> bridge with your personal link:
                     </p>
-                    <pre className="mt-1.5 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-white p-2 font-mono text-[10.5px] text-ink">
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] font-medium text-ink-muted">MCP Remote Bridge JSON</span>
+                      <button
+                        type="button"
+                        onClick={() => copy("mcp-remote", mcpRemoteSnippet)}
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-white px-2.5 py-1 text-[11px] font-semibold text-spice hover:border-spice hover:bg-spice-soft"
+                      >
+                        {copiedKey === "mcp-remote" ? (
+                          <Check className="h-3 w-3 text-cardamom" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedKey === "mcp-remote" ? "Copied MCP" : "Copy MCP"}
+                      </button>
+                    </div>
+                    <pre className="overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-white p-2.5 font-mono text-[10.5px] text-ink">
                       {mcpRemoteSnippet}
                     </pre>
                   </details>

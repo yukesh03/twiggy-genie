@@ -96,12 +96,25 @@ export async function getSessionUser(): Promise<UserProfile | null> {
   return getUserByToken(token);
 }
 
-export function buildSessionCookieOptions(expiresAt: Date) {
+export function isHttpsRequest(req?: Request): boolean {
+  if (!req) return process.env.NODE_ENV === "production";
+  const forwardedProto = req.headers.get("x-forwarded-proto");
+  if (forwardedProto) {
+    return forwardedProto.split(",")[0].trim().toLowerCase() === "https";
+  }
+  try {
+    return new URL(req.url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function buildSessionCookieOptions(expiresAt: Date, req?: Request) {
   return {
     name: SESSION_COOKIE_NAME,
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: process.env.NODE_ENV === "production",
+    secure: isHttpsRequest(req),
     path: "/",
     expires: expiresAt,
   };

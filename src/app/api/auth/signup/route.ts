@@ -83,7 +83,7 @@ export async function POST(req: Request) {
       { ok: true, user: toUserProfile(created), token },
       { status: 201 }
     );
-    res.cookies.set({ ...buildSessionCookieOptions(expiresAt), value: token });
+    res.cookies.set({ ...buildSessionCookieOptions(expiresAt, req), value: token });
     return res;
   } catch (err) {
     return NextResponse.json(
