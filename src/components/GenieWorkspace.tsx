@@ -6,13 +6,17 @@ import { useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import {
+  AlertTriangle,
   ArrowRight,
+  Clock,
   CloudRain,
   RotateCcw,
   Send,
+  ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  Star,
   Sun,
   X,
 } from "lucide-react";
@@ -21,6 +25,7 @@ import type {
   EvaluatedDish,
   OrderView,
   PreviewOrderResult,
+  SafeRestaurant,
   UserProfile,
 } from "@/lib/types";
 import type { WeatherContext } from "@/lib/suggestions";
@@ -72,10 +77,12 @@ export function GenieWorkspace({
   initialUser,
   llmConfigured,
   llmProviderName,
+  llmKeyWarning,
 }: {
   initialUser: UserProfile | null;
   llmConfigured: boolean;
   llmProviderName: string;
+  llmKeyWarning?: string;
 }) {
   const router = useRouter();
   const [user, setUser] = useState<UserProfile | null>(initialUser);
@@ -106,7 +113,7 @@ export function GenieWorkspace({
     []
   );
 
-  const { messages, sendMessage, status, setMessages } = useChat({
+  const { messages, sendMessage, status, setMessages, error, clearError } = useChat({
     transport,
   });
 
@@ -520,9 +527,11 @@ export function GenieWorkspace({
                 Genie Assistant
               </h1>
               <p className="truncate text-xs text-ink-muted">
-                {llmConfigured
-                  ? `Connected via MCP · ${llmProviderName}`
-                  : "Connected via MCP · Local guardrail planner (no LLM key configured)"}
+                {llmKeyWarning
+                  ? "Connected via MCP · Local guardrail planner (check GEMINI_API_KEY)"
+                  : llmConfigured
+                    ? `Connected via MCP · ${llmProviderName}`
+                    : "Connected via MCP · Local guardrail planner (no LLM key configured)"}
               </p>
             </div>
           </div>
@@ -718,10 +727,29 @@ export function GenieWorkspace({
                                 : null;
 
                           const dishesData =
-                            toolName === "get_suggestions" &&
+                            (toolName === "get_suggestions" || toolName === "search_dishes") &&
                             out?.ok &&
                             Array.isArray(out.dishes)
-                              ? (out.dishes as EvaluatedDish[]).slice(0, 3)
+                              ? (out.dishes as EvaluatedDish[]).slice(0, 4)
+                              : null;
+
+                          const menuObj =
+                            toolName === "get_menu" &&
+                            out?.ok &&
+                            out.restaurant &&
+                            Array.isArray(out.dishes)
+                              ? {
+                                  restaurant: out.restaurant as SafeRestaurant,
+                                  dishes: (out.dishes as EvaluatedDish[]).slice(0, 6),
+                                  total: Number(out.total_dishes ?? (out.dishes as unknown[]).length),
+                                }
+                              : null;
+
+                          const restaurantsData =
+                            toolName === "search_restaurants" &&
+                            out?.ok &&
+                            Array.isArray(out.restaurants)
+                              ? (out.restaurants as SafeRestaurant[]).slice(0, 4)
                               : null;
 
                           return (
@@ -732,6 +760,81 @@ export function GenieWorkspace({
                                 input={tPart.input}
                                 output={tPart.output}
                               />
+                              {restaurantsData && restaurantsData.length > 0 && (
+                                <div className="grid gap-2.5 sm:grid-cols-2">
+                                  {restaurantsData.map((r) => (
+                                    <div
+                                      key={r.id}
+                                      className="flex flex-col justify-between rounded-2xl border border-border bg-white p-3 text-xs"
+                                    >
+                                      <div>
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="truncate font-display text-sm font-bold text-ink">
+                                            {r.name}
+                                          </span>
+                                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-cardamom-soft px-2 py-0.5 font-semibold text-cardamom tabular-nums">
+                                            <Star className="h-3 w-3 fill-cardamom" />
+                                            {r.rating.toFixed(1)}
+                                          </span>
+                                        </div>
+                                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted tabular-nums">
+                                          <span>{r.cuisine}</span>
+                                          <span className="inline-flex items-center gap-0.5">
+                                            <Clock className="h-3 w-3" /> {r.estimatedEtaMinutes} min
+                                          </span>
+                                          {!r.isOpen && (
+                                            <span className="rounded-full bg-spice-soft px-1.5 py-0.5 font-semibold text-spice">
+                                              Closed
+                                            </span>
+                                          )}
+                                          {r.injectionDetected && (
+                                            <span className="inline-flex items-center gap-0.5 rounded-full bg-saffron-soft px-1.5 py-0.5 font-semibold text-saffron">
+                                              <ShieldAlert className="h-3 w-3" /> Sanitized
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSendText(`show menu of ${r.id}`)}
+                                        className="mt-2.5 w-full rounded-full border border-border bg-canvas py-1.5 text-[11px] font-semibold text-ink hover:border-spice hover:text-spice"
+                                      >
+                                        View menu ({r.id})
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              {menuObj && menuObj.dishes.length > 0 && (
+                                <div className="rounded-2xl border border-border bg-canvas/80 p-3 space-y-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                                    <div>
+                                      <div className="font-display text-sm font-bold text-ink">
+                                        {menuObj.restaurant.name} ({menuObj.restaurant.id})
+                                      </div>
+                                      <div className="text-[11px] text-ink-muted">
+                                        Showing {menuObj.dishes.length} of {menuObj.total} dishes · {menuObj.restaurant.cuisine}
+                                      </div>
+                                    </div>
+                                    {menuObj.restaurant.injectionDetected && (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-saffron-soft px-2 py-0.5 text-[10.5px] font-semibold text-saffron">
+                                        <ShieldAlert className="h-3 w-3" /> Prompt injection blocked
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="grid gap-2.5 sm:grid-cols-2">
+                                    {menuObj.dishes.map((d) => (
+                                      <DishCard
+                                        key={d.id}
+                                        dish={d}
+                                        onAdd={handleAddDishDirect}
+                                        adding={busyCart}
+                                        compact
+                                      />
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                               {dishesData && dishesData.length > 0 && (
                                 <div className="grid gap-2.5 sm:grid-cols-2">
                                   {dishesData.map((d) => (
@@ -778,6 +881,27 @@ export function GenieWorkspace({
             )}
           </div>
         </div>
+
+        {/* Chat Stream Error Banner (never fail silently!) */}
+        {error && (
+          <div className="mx-auto mb-2 max-w-3xl px-4">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-spice/30 bg-spice-soft px-3.5 py-2.5 text-xs text-spice">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span className="truncate font-medium">
+                  Chat error: {error.message || "Could not reach Genie assistant."}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => clearError()}
+                className="shrink-0 font-semibold underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Toast Feedback */}
         {toast && (

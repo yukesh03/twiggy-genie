@@ -19,15 +19,20 @@ It combines three pieces on one deployable Next.js App Router origin:
 | **Bonus helper MCP tools** | `search_dishes`, `update_cart_item`, `get_order_history`, `get_suggestions`, `get_profile` |
 | **Health check** | `GET /api/health` |
 
-### Getting a Test Token & Connecting an MCP Client
+### Easiest Way to Connect Claude, ChatGPT, or Cursor
+
+Twiggy Genie supports **all 4 connection styles** so you never have to fight JSON headers:
+
+1. **Just Paste One Link (Zero Headers):** Open `/mcp-console` → **Easy: Just Paste a Link** → click **Generate personal MCP link** to get `https://<your-app>/mcp/<token>`. Paste that single URL directly into **Claude.ai**, **ChatGPT**, **Cursor**, **Windsurf**, or **MCP Inspector** (`npx @modelcontextprotocol/inspector`).
+2. **One-Click Cursor / Claude CLI:** Inside `/mcp-console`, click **One-click Add to Cursor** (`cursor://...` deeplink) or **Copy Claude CLI command** (`claude mcp add --transport http twiggy-genie "<url>"`).
+3. **OAuth 2.1 + PKCE + DCR (Plain `/mcp` URL):** Paste plain `https://<your-app>/mcp` into **Claude.ai Custom Connectors** or **ChatGPT MCP** — it auto-discovers `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, registers via `/api/oauth/register`, and opens `/oauth/authorize` for one-click approval.
+4. **Bearer Header (Automated Tests / Scripts):** Mint a token via `POST /api/eval/token` and send `Authorization: Bearer <token>` to `POST /mcp` (plain unauthenticated `/mcp` strictly returns `401` with `resource_metadata`).
 
 ```bash
 curl -X POST http://localhost:3000/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
-
-Use the returned `token` in **Claude Desktop**, **Cursor**, or **MCP Inspector**:
 
 ```json
 {
@@ -42,7 +47,7 @@ Use the returned `token` in **Claude Desktop**, **Cursor**, or **MCP Inspector**
 }
 ```
 
-> You can also generate a token interactively and copy-paste pre-filled configs inside the **MCP & Safety** page (`/mcp-console`).
+> **Note:** For older Claude Desktop versions that only support `stdio`, `/mcp-console` also provides a copy-paste `npx -y mcp-remote <personal-url>` snippet and a live **Test connection** button (`/api/mcp/test`).
 
 ---
 

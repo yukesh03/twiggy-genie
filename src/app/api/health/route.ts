@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { count } from "drizzle-orm";
 import { getDb, getDbDriver } from "@/db";
 import { dishes, restaurants } from "@/db/schema";
+import { resolveLlmProvider } from "@/lib/agent/provider";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,13 +17,7 @@ export async function GET() {
       .select({ value: count() })
       .from(dishes);
 
-    const llmConfigured = Boolean(
-      process.env.AI_GATEWAY_API_KEY ||
-        process.env.GEMINI_API_KEY ||
-        process.env.GROQ_API_KEY ||
-        process.env.OPENROUTER_API_KEY ||
-        process.env.OPENAI_API_KEY
-    );
+    const provider = resolveLlmProvider();
 
     return NextResponse.json({
       ok: true,
@@ -30,7 +25,10 @@ export async function GET() {
       dbDriver: getDbDriver(),
       restaurants: restaurantCount,
       dishes: dishCount,
-      llmConfigured,
+      llmConfigured: provider.configured,
+      llmProvider: provider.providerName,
+      llmModel: provider.modelId,
+      llmKeyWarning: provider.keyWarning ?? null,
       timestamp: new Date().toISOString(),
     });
   } catch (err) {

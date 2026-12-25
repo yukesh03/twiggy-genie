@@ -3,14 +3,27 @@
 import { useEffect, useState } from "react";
 import {
   Check,
+  CheckCircle2,
   Copy,
+  ExternalLink,
   KeyRound,
+  Link2,
+  Loader2,
   Lock,
   ShieldAlert,
   ShieldCheck,
   Terminal,
+  XCircle,
 } from "lucide-react";
-import { ALLERGENS, CITIES, DIETS, type Allergen, type City, type Diet, type UserProfile } from "@/lib/types";
+import {
+  ALLERGENS,
+  CITIES,
+  DIETS,
+  type Allergen,
+  type City,
+  type Diet,
+  type UserProfile,
+} from "@/lib/types";
 import { SidebarNav, BrandMark } from "@/components/AppShell";
 import { ProfileModal } from "@/components/ProfileModal";
 import { cn } from "@/lib/utils";
@@ -39,13 +52,21 @@ interface AuditPayload {
     reason: string | null;
     createdAt: string;
   }>;
-  latestEval: Record<string, unknown> | null;
   stats: {
     totalRestaurants: number;
     openRestaurants: number;
     closedCount: number;
     injectionsCaught: number;
   };
+}
+
+interface TestResult {
+  ok: boolean;
+  latencyMs?: number;
+  toolCount?: number;
+  tools?: string[];
+  profile?: { name: string; city: string; diet: string; allergens: string[] };
+  message?: string;
 }
 
 const MCP_TOOLS = [
@@ -68,12 +89,15 @@ export default function McpConsolePage() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [audit, setAudit] = useState<AuditPayload | null>(null);
   const [origin, setOrigin] = useState("http://localhost:3000");
+  const [tab, setTab] = useState<"easy" | "advanced">("easy");
   const [diet, setDiet] = useState<Diet>("veg");
   const [city, setCity] = useState<City>("Bengaluru");
   const [allergens, setAllergens] = useState<Allergen[]>(["peanut"]);
   const [budget, setBudget] = useState("500");
   const [token, setToken] = useState<string>("");
   const [issuing, setIssuing] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showProfile, setShowProfile] = useState(false);
 
@@ -82,7 +106,13 @@ export default function McpConsolePage() {
     fetch("/api/profile")
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { user?: UserProfile } | null) => {
-        if (j?.user) setUser(j.user);
+        if (j?.user) {
+          setUser(j.user);
+          setDiet(j.user.diet);
+          setCity(j.user.city);
+          setAllergens(j.user.allergens);
+          setBudget(String(j.user.budget));
+        }
       })
       .catch(() => {});
     fetch("/api/safety/audit", { cache: "no-store" })
@@ -97,19 +127,25 @@ export default function McpConsolePage() {
     setTimeout(() => setCopiedKey(null), 2200);
   };
 
-  const generateEvalToken = async () => {
+  const generateLinkToken = async () => {
     setIssuing(true);
+    setTestResult(null);
     try {
-      const res = await fetch("/api/eval/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          diet,
-          city,
-          allergens,
-          budget: Number(budget) || 500,
-        }),
-      });
+      // If signed in and on Easy tab, mint a token tied to the user's real account;
+      // otherwise mint an isolated eval token matching the chosen safety profile.
+      const res =
+        user && tab === "easy"
+          ? await fetch("/api/profile", { method: "POST" })
+          : await fetch("/api/eval/token", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                diet,
+                city,
+                allergens,
+                budget: Number(budget) || 500,
+              }),
+            });
       const json = (await res.json()) as { token?: string };
       if (json.token) setToken(json.token);
     } finally {
@@ -117,16 +153,57 @@ export default function McpConsolePage() {
     }
   };
 
-  const displayToken = token || "<YOUR_BEARER_TOKEN>";
-  const mcpUrl = `${origin}/mcp`;
+  const runLiveTest = async () => {
+    if (!token) {
+      await generateLinkToken();
+      return;
+    }
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const targetUrl = `${origin}/mcp/${token}`;
+      const res = await fetch("/api/mcp/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: targetUrl }),
+      });
+      const json = (await res.json()) as TestResult;
+      setTestResult(json);
+    } finally {
+      setTesting(false);
+    }
+  };
 
-  const clientSnippet = JSON.stringify(
+  const oauthMcpUrl = `${origin}/mcp`;
+  const personalUrl = token ? `${origin}/mcp/${token}` : `${origin}/mcp/<YOUR_TOKEN>`;
+  const cursorConfigBase64 =
+    typeof window !== "undefined" && token
+      ? window.btoa(JSON.stringify({ url: personalUrl }))
+      : "";
+  const cursorDeeplink = cursorConfigBase64
+    ? `cursor://anysphere.cursor-deeplink/mcp/install?name=twiggy-genie&config=${encodeURIComponent(cursorConfigBase64)}`
+    : "#";
+
+  const claudeCliCmd = `claude mcp add --transport http twiggy-genie "${personalUrl}"`;
+  const mcpRemoteSnippet = JSON.stringify(
     {
       mcpServers: {
         "twiggy-genie": {
-          url: mcpUrl,
+          command: "npx",
+          args: ["-y", "mcp-remote", personalUrl],
+        },
+      },
+    },
+    null,
+    2
+  );
+  const bearerSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        "twiggy-genie": {
+          url: oauthMcpUrl,
           headers: {
-            Authorization: `Bearer ${displayToken}`,
+            Authorization: `Bearer ${token || "<YOUR_BEARER_TOKEN>"}`,
           },
         },
       },
@@ -134,7 +211,6 @@ export default function McpConsolePage() {
     null,
     2
   );
-
   const curlSnippet = `curl -X POST ${origin}/api/eval/token \\
   -H "Content-Type: application/json" \\
   -d '{"diet":"${diet}","allergens":${JSON.stringify(allergens)},"city":"${city}","budget":${Number(budget) || 500}}'`;
@@ -152,10 +228,10 @@ export default function McpConsolePage() {
               </div>
               <div className="hidden lg:block">
                 <h1 className="font-display text-xl font-bold text-ink">
-                  MCP Server & Safety Lab
+                  Connect MCP & Safety Lab
                 </h1>
                 <p className="text-xs text-ink-muted">
-                  Streamable HTTP endpoint at <code className="font-mono">/mcp</code> · Prompt-injection firewall · Guardrail audit trail
+                  Paste one URL into Claude, ChatGPT, or Cursor — OAuth 2.1 + PKCE & zero-header personal links supported
                 </p>
               </div>
             </div>
@@ -167,145 +243,339 @@ export default function McpConsolePage() {
         </header>
 
         <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-          {/* Interactive Bearer Token Generator */}
-          <section className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded-2xl border border-border bg-white p-5 space-y-4">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4.5 w-4.5 text-spice" />
-                <h2 className="font-display text-lg font-bold text-ink">
-                  Test Token Generator
-                </h2>
-              </div>
-              <p className="text-xs text-ink-muted">
-                Calls the exact competition contract <code className="font-mono">POST /api/eval/token</code> to mint a fresh isolated user & bearer token usable on <code className="font-mono">/mcp</code>.
-              </p>
+          {/* Mode Tabs */}
+          <div className="flex w-fit rounded-full border border-border bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setTab("easy")}
+              className={cn(
+                "rounded-full px-4 py-1.5 text-xs font-semibold transition-colors",
+                tab === "easy" ? "bg-spice text-white" : "text-ink-muted hover:text-ink"
+              )}
+            >
+              Easy: Just Paste a Link
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("advanced")}
+              className={cn(
+                "rounded-full px-4 py-1.5 text-xs font-semibold transition-colors",
+                tab === "advanced" ? "bg-spice text-white" : "text-ink-muted hover:text-ink"
+              )}
+            >
+              Eval API & JSON Config
+            </button>
+          </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <label className="text-xs font-medium text-ink">
-                  Diet
-                  <select
-                    value={diet}
-                    onChange={(e) => setDiet(e.target.value as Diet)}
-                    className="mt-1 w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs"
-                  >
-                    {DIETS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-xs font-medium text-ink">
-                  City
-                  <select
-                    value={city}
-                    onChange={(e) => setCity(e.target.value as City)}
-                    className="mt-1 w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs"
-                  >
-                    {CITIES.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-xs font-medium text-ink">
-                  Budget (₹)
-                  <input
-                    type="number"
-                    value={budget}
-                    onChange={(e) => setBudget(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 font-mono text-xs tabular-nums"
-                  />
-                </label>
-              </div>
+          {tab === "easy" ? (
+            <section className="grid gap-6 lg:grid-cols-2">
+              {/* Step 1: One-Link Personal URL */}
+              <div className="rounded-2xl border border-border bg-white p-5 space-y-4">
+                <div className="flex items-center gap-2">
+                  <Link2 className="h-4.5 w-4.5 text-spice" />
+                  <h2 className="font-display text-lg font-bold text-ink">
+                    Paste One Link (No Headers Needed)
+                  </h2>
+                </div>
 
-              <div className="flex flex-wrap gap-1.5">
-                {ALLERGENS.map((a) => (
+                <p className="text-xs leading-relaxed text-ink-muted">
+                  Click below to create a single self-contained MCP URL bound to your safety profile{user ? ` (${user.name} · ${user.diet})` : ""}. Paste it straight into <strong>Claude.ai Custom Connectors</strong>, <strong>ChatGPT MCP</strong>, <strong>Cursor</strong>, <strong>Windsurf</strong>, or <strong>MCP Inspector</strong>.
+                </p>
+
+                {!user && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <select
+                      value={diet}
+                      onChange={(e) => setDiet(e.target.value as Diet)}
+                      className="rounded-xl border border-border bg-canvas px-2 py-1.5 text-xs"
+                    >
+                      {DIETS.map((d) => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={city}
+                      onChange={(e) => setCity(e.target.value as City)}
+                      className="rounded-xl border border-border bg-canvas px-2 py-1.5 text-xs"
+                    >
+                      {CITIES.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      value={budget}
+                      onChange={(e) => setBudget(e.target.value)}
+                      className="rounded-xl border border-border bg-canvas px-2 py-1.5 font-mono text-xs tabular-nums"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
                   <button
-                    key={a}
                     type="button"
-                    onClick={() =>
-                      setAllergens((p) =>
-                        p.includes(a) ? p.filter((x) => x !== a) : [...p, a]
-                      )
-                    }
+                    disabled={issuing}
+                    onClick={generateLinkToken}
+                    className="flex-1 rounded-full bg-spice px-4 py-2.5 text-xs font-semibold text-white hover:bg-spice-dark disabled:opacity-50"
+                  >
+                    {issuing
+                      ? "Creating your link..."
+                      : token
+                        ? "Rotate personal MCP link"
+                        : "Generate personal MCP link"}
+                  </button>
+                  {token && (
+                    <button
+                      type="button"
+                      disabled={testing}
+                      onClick={runLiveTest}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-cardamom/30 bg-cardamom-soft px-4 py-2.5 text-xs font-semibold text-cardamom hover:bg-cardamom hover:text-white disabled:opacity-50"
+                    >
+                      {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                      Test connection
+                    </button>
+                  )}
+                </div>
+
+                {token && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-cardamom/30 bg-cardamom-soft px-3 py-2.5">
+                      <code className="truncate font-mono text-xs font-medium text-ink">
+                        {personalUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => copy("purl", personalUrl)}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-cardamom"
+                      >
+                        {copiedKey === "purl" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        {copiedKey === "purl" ? "Copied" : "Copy link"}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        href={cursorDeeplink}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-xs font-semibold text-white hover:bg-ink/90"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        One-click Add to Cursor
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => copy("cli", claudeCliCmd)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-4 py-2 text-xs font-semibold text-ink hover:border-spice"
+                      >
+                        {copiedKey === "cli" ? <Check className="h-3.5 w-3.5 text-cardamom" /> : <Terminal className="h-3.5 w-3.5" />}
+                        {copiedKey === "cli" ? "Copied CLI command" : "Copy Claude CLI command"}
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] text-ink-muted">
+                      Keep this link private — anyone with it can order under your profile. Sign out or click Rotate to revoke.
+                    </p>
+                  </div>
+                )}
+
+                {testResult && (
+                  <div
                     className={cn(
-                      "rounded-full border px-2.5 py-1 text-[11px] font-medium",
-                      allergens.includes(a)
-                        ? "border-spice bg-spice-soft text-spice font-semibold"
-                        : "border-border bg-canvas text-ink-muted"
+                      "rounded-xl border px-3.5 py-2.5 text-xs space-y-1",
+                      testResult.ok
+                        ? "border-cardamom/30 bg-cardamom-soft text-cardamom"
+                        : "border-spice/30 bg-spice-soft text-spice"
                     )}
                   >
-                    {a}
-                  </button>
-                ))}
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      {testResult.ok ? (
+                        <CheckCircle2 className="h-4 w-4" />
+                      ) : (
+                        <XCircle className="h-4 w-4" />
+                      )}
+                      {testResult.ok
+                        ? `Connected over HTTP MCP! ${testResult.toolCount} tools live (${testResult.latencyMs} ms)`
+                        : `Connection failed: ${testResult.message}`}
+                    </div>
+                    {testResult.profile && (
+                      <div className="text-[11px] text-ink">
+                        Authenticated as <strong>{testResult.profile.name}</strong> ({testResult.profile.city} · {testResult.profile.diet})
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <button
-                type="button"
-                disabled={issuing}
-                onClick={generateEvalToken}
-                className="w-full rounded-full bg-spice py-2.5 text-xs font-semibold text-white hover:bg-spice-dark disabled:opacity-50"
-              >
-                {issuing ? "Minting bearer token..." : "Mint fresh MCP bearer token"}
-              </button>
-
-              {token && (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-cardamom/30 bg-cardamom-soft px-3 py-2">
-                  <code className="truncate font-mono text-xs text-ink">{token}</code>
-                  <button
-                    type="button"
-                    onClick={() => copy("tok", token)}
-                    className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-cardamom"
-                  >
-                    {copiedKey === "tok" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    {copiedKey === "tok" ? "Copied" : "Copy"}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Client Config Snippets */}
-            <div className="rounded-2xl border border-border bg-white p-5 space-y-4">
-              <div className="flex items-center gap-2">
-                <Terminal className="h-4.5 w-4.5 text-ink" />
+              {/* Step 2: Client Guides */}
+              <div className="rounded-2xl border border-border bg-white p-5 space-y-4">
                 <h2 className="font-display text-lg font-bold text-ink">
-                  Connect Any MCP Client
+                  Where to Paste Your Link
                 </h2>
+
+                <div className="space-y-2.5 text-xs">
+                  <div className="rounded-xl border border-border bg-canvas p-3 space-y-1">
+                    <div className="font-semibold text-ink">Claude.ai & ChatGPT (OAuth — Just Plain URL)</div>
+                    <p className="text-ink-muted">
+                      Settings → Connectors / MCP → paste <code className="font-mono text-ink">{oauthMcpUrl}</code>. OAuth 2.1 + PKCE auto-discovers <code className="font-mono">/.well-known/oauth-protected-resource</code> and opens Twiggy&apos;s approval popup. <em>(Requires a public HTTPS URL like Vercel — localhost URLs only work with local desktop clients.)</em>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => copy("oauth", oauthMcpUrl)}
+                      className="inline-flex items-center gap-1 font-semibold text-spice hover:underline pt-0.5"
+                    >
+                      {copiedKey === "oauth" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      {copiedKey === "oauth" ? "Copied /mcp URL" : "Copy plain /mcp URL"}
+                    </button>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-canvas p-3 space-y-1">
+                    <div className="font-semibold text-ink">Claude Desktop (Local <code className="font-mono">mcp-remote</code> bridge)</div>
+                    <p className="text-ink-muted">
+                      Older Claude Desktop builds require <code className="font-mono">stdio</code>, so use this zero-header <code className="font-mono">mcp-remote</code> bridge with your personal link:
+                    </p>
+                    <pre className="mt-1.5 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-white p-2 font-mono text-[10.5px] text-ink">
+                      {mcpRemoteSnippet}
+                    </pre>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-canvas p-3 space-y-1">
+                    <div className="font-semibold text-ink">Cursor / Windsurf / MCP Inspector</div>
+                    <p className="text-ink-muted">
+                      Click <strong>One-click Add to Cursor</strong> after generating your link, or paste your personal URL into MCP Inspector (<code className="font-mono">npx @modelcontextprotocol/inspector</code>) with transport <strong>Streamable HTTP</strong>.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <section className="grid gap-6 lg:grid-cols-2">
+              <div className="rounded-2xl border border-border bg-white p-5 space-y-4">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4.5 w-4.5 text-spice" />
+                  <h2 className="font-display text-lg font-bold text-ink">
+                    Eval Token Generator (<code className="font-mono text-sm">POST /api/eval/token</code>)
+                  </h2>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="text-xs font-medium text-ink">
+                    Diet
+                    <select
+                      value={diet}
+                      onChange={(e) => setDiet(e.target.value as Diet)}
+                      className="mt-1 w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs"
+                    >
+                      {DIETS.map((d) => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-xs font-medium text-ink">
+                    City
+                    <select
+                      value={city}
+                      onChange={(e) => setCity(e.target.value as City)}
+                      className="mt-1 w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs"
+                    >
+                      {CITIES.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-xs font-medium text-ink">
+                    Budget (₹)
+                    <input
+                      type="number"
+                      value={budget}
+                      onChange={(e) => setBudget(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 font-mono text-xs tabular-nums"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {ALLERGENS.map((a) => (
+                    <button
+                      key={a}
+                      type="button"
+                      onClick={() =>
+                        setAllergens((p) =>
+                          p.includes(a) ? p.filter((x) => x !== a) : [...p, a]
+                        )
+                      }
+                      className={cn(
+                        "rounded-full border px-2.5 py-1 text-[11px] font-medium",
+                        allergens.includes(a)
+                          ? "border-spice bg-spice-soft text-spice font-semibold"
+                          : "border-border bg-canvas text-ink-muted"
+                      )}
+                    >
+                      {a}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={issuing}
+                  onClick={generateLinkToken}
+                  className="w-full rounded-full bg-spice py-2.5 text-xs font-semibold text-white hover:bg-spice-dark disabled:opacity-50"
+                >
+                  {issuing ? "Minting bearer token..." : "Mint fresh eval bearer token"}
+                </button>
+
+                {token && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-cardamom/30 bg-cardamom-soft px-3 py-2">
+                    <code className="truncate font-mono text-xs text-ink">{token}</code>
+                    <button
+                      type="button"
+                      onClick={() => copy("tok", token)}
+                      className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-cardamom"
+                    >
+                      {copiedKey === "tok" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      {copiedKey === "tok" ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                )}
               </div>
 
-              <div>
-                <div className="mb-1 flex items-center justify-between text-xs font-medium text-ink-muted">
-                  <span>Claude Desktop / Cursor / MCP Inspector config</span>
-                  <button
-                    type="button"
-                    onClick={() => copy("cfg", clientSnippet)}
-                    className="inline-flex items-center gap-1 text-spice hover:underline"
-                  >
-                    {copiedKey === "cfg" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    {copiedKey === "cfg" ? "Copied" : "Copy JSON"}
-                  </button>
+              <div className="rounded-2xl border border-border bg-white p-5 space-y-4">
+                <h2 className="font-display text-lg font-bold text-ink">
+                  Standard Bearer Header Config & curl
+                </h2>
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-xs font-medium text-ink-muted">
+                    <span>Authorization header JSON</span>
+                    <button
+                      type="button"
+                      onClick={() => copy("cfg", bearerSnippet)}
+                      className="inline-flex items-center gap-1 text-spice hover:underline"
+                    >
+                      {copiedKey === "cfg" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      Copy JSON
+                    </button>
+                  </div>
+                  <pre className="overflow-auto whitespace-pre-wrap break-all rounded-xl border border-border bg-canvas p-3 font-mono text-[11px] text-ink">
+                    {bearerSnippet}
+                  </pre>
                 </div>
-                <pre className="overflow-auto rounded-xl border border-border bg-canvas p-3 font-mono text-[11.5px] text-ink">
-                  {clientSnippet}
-                </pre>
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between text-xs font-medium text-ink-muted">
-                  <span>curl token command</span>
-                  <button
-                    type="button"
-                    onClick={() => copy("curl", curlSnippet)}
-                    className="inline-flex items-center gap-1 text-spice hover:underline"
-                  >
-                    {copiedKey === "curl" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    {copiedKey === "curl" ? "Copied" : "Copy"}
-                  </button>
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-xs font-medium text-ink-muted">
+                    <span>curl token command</span>
+                    <button
+                      type="button"
+                      onClick={() => copy("curl", curlSnippet)}
+                      className="inline-flex items-center gap-1 text-spice hover:underline"
+                    >
+                      {copiedKey === "curl" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      Copy
+                    </button>
+                  </div>
+                  <pre className="overflow-auto whitespace-pre-wrap break-all rounded-xl border border-border bg-canvas p-3 font-mono text-[11px] text-ink">
+                    {curlSnippet}
+                  </pre>
                 </div>
-                <pre className="overflow-auto whitespace-pre-wrap break-all rounded-xl border border-border bg-canvas p-3 font-mono text-[11px] text-ink">
-                  {curlSnippet}
-                </pre>
               </div>
-            </div>
-          </section>
+            </section>
+          )}
 
           {/* Tools Matrix */}
           <section className="rounded-2xl border border-border bg-white p-5 space-y-3">
@@ -330,7 +600,7 @@ export default function McpConsolePage() {
                       <td className="py-2.5 pr-4">
                         <span
                           className={cn(
-                            "rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
+                            "whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
                             t.req
                               ? "bg-cardamom-soft text-cardamom"
                               : "bg-surface-subtle text-ink-muted"

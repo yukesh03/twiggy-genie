@@ -95,7 +95,9 @@ describe("MCP Server & Commerce End-to-End", () => {
 
     const menu = await mcp.call("get_menu", { restaurant_id: "R001" });
     expect(menu.isError).toBe(false);
-    expect((menu.data.dishes as unknown[]).length).toBe(25);
+    const r001Dishes = menu.data.dishes as Array<{ restaurantIsOpen?: boolean }>;
+    expect(r001Dishes.length).toBe(25);
+    expect(r001Dishes[0].restaurantIsOpen).toBe(true);
 
     const add = await mcp.call("add_to_cart", { dish_id: "D0001", quantity: 1 });
     expect(add.isError).toBe(false);

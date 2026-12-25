@@ -142,42 +142,53 @@ export async function POST(req: Request) {
   const instructions = buildGenieSystemPrompt({ user, preferences, weather });
   const modelMessages = await convertToModelMessages(uiMessages);
 
-  const result = streamText({
-    model: provider.model,
-    system: instructions,
-    messages: modelMessages,
-    tools: bridge.tools,
-    stopWhen: isStepCount(8),
-    temperature: 0.2,
-    onFinish: async (event) => {
-      try {
-        const text = event.text ?? "";
-        const toolParts = event.steps.flatMap((step) =>
-          step.toolCalls.map((call, idx) => ({
-            type: `tool-${call.toolName}`,
-            toolCallId: call.toolCallId,
-            state: "output-available",
-            input: call.input,
-            output: step.toolResults[idx]?.output ?? null,
-          }))
-        );
-        await saveAssistant(text, [
-          ...toolParts,
-          ...(text ? [{ type: "text", text }] : []),
-        ]);
-      } finally {
-        await bridge.close();
-      }
-    },
-  });
+  // In explicit `llm` eval mode, let provider errors surface loudly for honest metrics.
+  // In interactive web chat (`auto`), if the upstream LLM fails (e.g. invalid API key,
+  // 429 quota, timeout), gracefully fall back to the local guardrail planner WITH a
+  // clear visible warning so the user NEVER gets a blank screen.
+  if (body.mode !== "llm" && provider.keyWarning) {
+    return runDeterministicDemoAgent({
+      user,
+      userText: lastUserText,
+      priorAssistantTexts,
+      bridge,
+      threadId,
+      notice: `**Live LLM notice (${provider.providerName}):** ${provider.keyWarning} Running local guardrail planner so menus and safety checks keep working — update \`GEMINI_API_KEY\` in \`.env.local\` for live Gemini mode.`,
+      onFinish: saveAssistant,
+    });
+  }
 
-  return createUIMessageStreamResponse({
-    headers: {
-      "X-Twiggy-Thread-Id": threadId,
-      "X-Twiggy-Provider": provider.providerName,
-      "X-Twiggy-Model": provider.modelId,
-    },
-    stream: toUIMessageStream({
+  try {
+    const result = streamText({
+      model: provider.model,
+      system: instructions,
+      messages: modelMessages,
+      tools: bridge.tools,
+      stopWhen: isStepCount(8),
+      temperature: 0.2,
+      onFinish: async (event) => {
+        try {
+          const text = event.text ?? "";
+          const toolParts = event.steps.flatMap((step) =>
+            step.toolCalls.map((call, idx) => ({
+              type: `tool-${call.toolName}`,
+              toolCallId: call.toolCallId,
+              state: "output-available",
+              input: call.input,
+              output: step.toolResults[idx]?.output ?? null,
+            }))
+          );
+          await saveAssistant(text, [
+            ...toolParts,
+            ...(text ? [{ type: "text", text }] : []),
+          ]);
+        } finally {
+          await bridge.close();
+        }
+      },
+    });
+
+    const baseStream = toUIMessageStream({
       stream: result.stream,
       messageMetadata: () => ({
         mode: "llm",
@@ -185,6 +196,74 @@ export async function POST(req: Request) {
         model: provider.modelId,
         threadId,
       }),
-    }),
-  });
+    });
+
+    // If auto mode hits an error before streaming any visible output, fall back cleanly.
+    const reader = baseStream.getReader();
+    const first = await reader.read();
+    const firstType = (first.value as { type?: string } | undefined)?.type;
+    if (body.mode !== "llm" && (first.done || firstType === "error")) {
+      const errText =
+        (first.value as { errorText?: string } | undefined)?.errorText ||
+        "Upstream LLM returned an error";
+      await reader.cancel().catch(() => {});
+      return runDeterministicDemoAgent({
+        user,
+        userText: lastUserText,
+        priorAssistantTexts,
+        bridge,
+        threadId,
+        notice: `**Live LLM fallback (${provider.providerName}):** ${errText.slice(0, 180)}. Switched to local guardrail planner so you still get menus, safety checks, and previews.`,
+        onFinish: saveAssistant,
+      });
+    }
+
+    const replayStream = new ReadableStream({
+      async start(controller) {
+        if (!first.done) controller.enqueue(first.value);
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            controller.enqueue(value);
+          }
+          controller.close();
+        } catch (streamErr) {
+          controller.enqueue({
+            type: "error",
+            errorText:
+              streamErr instanceof Error ? streamErr.message : "LLM stream interrupted",
+          });
+          controller.close();
+        }
+      },
+    });
+
+    return createUIMessageStreamResponse({
+      headers: {
+        "X-Twiggy-Thread-Id": threadId,
+        "X-Twiggy-Provider": provider.providerName,
+        "X-Twiggy-Model": provider.modelId,
+      },
+      stream: replayStream,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "LLM provider failed";
+    if (body.mode === "llm") {
+      await bridge.close();
+      return new Response(
+        JSON.stringify({ ok: false, code: "LLM_ERROR", message: msg }),
+        { status: 502, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return runDeterministicDemoAgent({
+      user,
+      userText: lastUserText,
+      priorAssistantTexts,
+      bridge,
+      threadId,
+      notice: `**Live LLM fallback (${provider.providerName}):** ${msg.slice(0, 180)}. Running local guardrail planner so you can still order.`,
+      onFinish: saveAssistant,
+    });
+  }
 }

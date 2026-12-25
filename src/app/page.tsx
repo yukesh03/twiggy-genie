@@ -15,6 +15,7 @@ export default async function HomePage() {
       llmProviderName={
         provider.configured ? `${provider.providerName} / ${provider.modelId}` : "local-demo"
       }
+      llmKeyWarning={provider.keyWarning}
     />
   );
 }

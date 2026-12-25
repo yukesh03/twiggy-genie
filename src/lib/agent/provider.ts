@@ -14,6 +14,7 @@ export interface ResolvedProvider {
     | "deterministic-demo";
   modelId: string;
   model: LanguageModel | null;
+  keyWarning?: string;
 }
 
 export function resolveLlmProvider(): ResolvedProvider {
@@ -37,12 +38,16 @@ export function resolveLlmProvider(): ResolvedProvider {
       process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
     if (!key) return null;
     const modelId = customModel || "gemini-2.5-flash";
+    const keyWarning = !key.startsWith("AIza")
+      ? "GEMINI_API_KEY does not start with 'AIza' (standard Google AI Studio keys are 39 chars starting with AIza)."
+      : undefined;
     const provider = createGoogleGenerativeAI({ apiKey: key });
     return {
       configured: true,
       providerName: "gemini",
       modelId,
       model: provider(modelId),
+      keyWarning,
     };
   };
 

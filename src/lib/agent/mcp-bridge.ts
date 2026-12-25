@@ -13,6 +13,38 @@ import {
 import { logAudit } from "@/lib/audit";
 import { safeJsonParse } from "@/lib/utils";
 
+function cleanJsonSchemaForLlm(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return { type: "object", properties: {} };
+  }
+  const src = input as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(src)) {
+    if (
+      key === "$schema" ||
+      key === "$id" ||
+      key === "additionalProperties" ||
+      key === "$defs" ||
+      key === "definitions"
+    ) {
+      continue;
+    }
+    if (key === "properties" && val && typeof val === "object" && !Array.isArray(val)) {
+      const cleanProps: Record<string, unknown> = {};
+      for (const [pk, pv] of Object.entries(val as Record<string, unknown>)) {
+        cleanProps[pk] = cleanJsonSchemaForLlm(pv);
+      }
+      out[key] = cleanProps;
+    } else if (key === "items" && val && typeof val === "object") {
+      out[key] = cleanJsonSchemaForLlm(val);
+    } else {
+      out[key] = val;
+    }
+  }
+  if (!out.type && out.properties) out.type = "object";
+  return out;
+}
+
 export interface McpSessionBridge {
   client: Client;
   tools: ToolSet;
@@ -168,10 +200,7 @@ export async function connectTwiggyMcpBridge(
   const tools: ToolSet = {};
 
   for (const t of listed.tools) {
-    const schema = (t.inputSchema as Record<string, unknown>) ?? {
-      type: "object",
-      properties: {},
-    };
+    const schema = cleanJsonSchemaForLlm(t.inputSchema);
     tools[t.name] = tool({
       description: t.description ?? t.title ?? t.name,
       inputSchema: jsonSchema<Record<string, unknown>>(schema),

@@ -16,7 +16,8 @@ export function DishCard({
   adding?: boolean;
   compact?: boolean;
 }) {
-  const blocked = !dish.isSafeForUser || !dish.restaurantIsOpen;
+  const isClosed = dish.restaurantIsOpen === false;
+  const blocked = !dish.isSafeForUser || isClosed;
 
   return (
     <div
@@ -74,7 +75,7 @@ export function DishCard({
           <div className="flex items-center gap-1.5 rounded-lg bg-spice-soft px-2 py-1 text-[11px] font-medium text-spice">
             <ShieldBan className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">
-              {!dish.restaurantIsOpen
+              {isClosed
                 ? "Restaurant closed"
                 : dish.blockedReasons.join(", ")}
             </span>

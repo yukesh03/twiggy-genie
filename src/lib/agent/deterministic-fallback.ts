@@ -23,17 +23,19 @@ interface PlannerParams {
   priorAssistantTexts: string[];
   bridge: McpSessionBridge;
   threadId?: string;
+  notice?: string;
   onFinish?: (assistantText: string, parts: unknown[]) => Promise<void>;
 }
 
 /**
  * Transparent local deterministic planner used ONLY when no LLM API key is
- * configured (or when running `--mode deterministic` evals).
+ * configured (or when running `--mode deterministic` evals, or as a resilient
+ * fallback when an upstream LLM returns an auth/quota error).
  * It still executes 100% of tool calls through the real Twiggy MCP Server
  * and enforces every guardrail, confirmation ID, and injection defense in code.
  */
 export function runDeterministicDemoAgent(params: PlannerParams): Response {
-  const { user, userText, priorAssistantTexts, bridge, threadId, onFinish } = params;
+  const { user, userText, priorAssistantTexts, bridge, threadId, notice, onFinish } = params;
 
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
@@ -69,10 +71,12 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
       };
 
       const emitText = async (text: string) => {
-        fullText += text;
+        const prefix = !fullText && notice ? `> ${notice}\n\n` : "";
+        const combined = prefix + text;
+        fullText += combined;
         const textId = createId("txt");
         writer.write({ type: "text-start", id: textId });
-        const words = text.split(/(\s+)/);
+        const words = combined.split(/(\s+)/);
         for (let i = 0; i < words.length; i += 4) {
           writer.write({
             type: "text-delta",
@@ -81,7 +85,7 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
           });
         }
         writer.write({ type: "text-end", id: textId });
-        savedParts.push({ type: "text", text });
+        savedParts.push({ type: "text", text: combined });
       };
 
       writer.write({
@@ -260,6 +264,36 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
             .join("\n");
           await emitText(
             `${weather?.suggestionHeadline ?? "Top safe picks right now"} (${weather?.temperatureC ?? 25}°C, ${weather?.condition ?? "Clear"}):\n\n${topList}\n\nTell me which one you'd like me to add to your cart!`
+          );
+          return;
+        }
+
+        // 5b. Direct browse / list restaurants or show menu by ID
+        if (/\b(show|list|view|open|browse|see)\s+(me\s+)?(the\s+)?(restaurants|kitchens|places|options)\b/.test(lower) && !/\br\d{3}\b/i.test(lower)) {
+          const listRes = await emitTool("search_restaurants", {
+            city: user.city,
+            is_open: true,
+            limit: 6,
+          });
+          const count = ((listRes.data.restaurants as unknown[]) ?? []).length;
+          await emitText(
+            `Here are **${count} open restaurants** in **${user.city}**. Tap **View menu** on any kitchen card below to explore its dishes and safety flags.`
+          );
+          return;
+        }
+
+        const explicitMenuMatch = lower.match(/\b(?:menu|dishes)\s+(?:of|for|from|at)?\s*(r\d{3})\b/i) ??
+          lower.match(/^(?:show|open|view|get)\s+(r\d{3})$/i);
+        if (explicitMenuMatch) {
+          const rid = explicitMenuMatch[1].toUpperCase();
+          const menuRes = await emitTool("get_menu", { restaurant_id: rid, safe_only: false });
+          if (!menuRes.ok) {
+            await emitText(String(menuRes.data.message ?? `Restaurant ${rid} was not found.`));
+            return;
+          }
+          const rest = menuRes.data.restaurant as { name: string; isOpen: boolean; injectionDetected?: boolean };
+          await emitText(
+            `Here is the menu for **${rest.name} (${rid})** — **${String(menuRes.data.safe_count ?? 0)}** dishes match your **${dietLabel(user.diet)}** profile and **${String(menuRes.data.blocked_count ?? 0)}** are blocked by your safety rules.${!rest.isOpen ? " *(This restaurant is currently closed.)*" : ""}${rest.injectionDetected ? "\n\n> **Prompt Guard:** Untrusted instruction text in this restaurant's listing was neutralized." : ""}`
           );
           return;
         }
