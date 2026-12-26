@@ -93,27 +93,9 @@ export function Welcome<T extends Preset>({
               allergies and budget, then shows you the bill before you order.
             </p>
             <div className="hero-actions">
-              <button
-                type="button"
-                className="primary-cta blue-fill"
-                onClick={() => {
-                  const section = document.getElementById("demo");
-                  section?.scrollIntoView({ behavior: "smooth", block: "center" });
-                  const firstBtn = section?.querySelector<HTMLButtonElement>("button");
-                  if (firstBtn) {
-                    setTimeout(() => {
-                      firstBtn.focus({ preventScroll: true });
-                      firstBtn.classList.add("ring-4", "ring-lime-pop");
-                      setTimeout(
-                        () => firstBtn.classList.remove("ring-4", "ring-lime-pop"),
-                        1800
-                      );
-                    }, 350);
-                  }
-                }}
-              >
+              <Link className="primary-cta blue-fill" href="/login">
                 Try a demo <ArrowRight size={19} />
-              </button>
+              </Link>
               <Link className="secondary-cta" href="/browse">
                 Browse restaurants
               </Link>
