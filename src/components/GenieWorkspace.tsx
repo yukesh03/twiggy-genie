@@ -402,22 +402,9 @@ export function GenieWorkspace({
           let fallbackStaticUrl: string | undefined;
 
           if (placedPart?.output) {
-            fallbackStaticUrl = ORDER_PLACED_AUDIO_PATH;
-            const ord = placedPart.output.order as {
-              restaurantName?: string;
-              total?: number;
-              remainingEtaMinutes?: number;
-              deliveryAddress?: string;
-              items?: Array<{ name?: string; quantity?: number }>;
-            } | undefined;
-            if (ord) {
-              const itemsStr = (ord.items ?? [])
-                .map((i) => `${i.quantity ?? 1} ${i.name ?? "dish"}`)
-                .join(", ");
-              spoken = `Items: ${itemsStr}. Total: ${ord.total ?? 0} rupees. Estimated delivery time: ${ord.remainingEtaMinutes ?? 25} minutes. Delivery address: ${ord.deliveryAddress ?? user.address}.`;
-            } else if (!spoken) {
-              spoken = GENIE_ORDER_PLACED_SCRIPT;
-            }
+            // Concise confirmation only — cart/preview already spoke items, total, ETA, and address!
+            spoken = GENIE_ORDER_PLACED_SCRIPT;
+            staticAudioUrl = ORDER_PLACED_AUDIO_PATH;
           } else if (previewPart?.output) {
             // Speak ONLY: items, total, estimated delivery time, delivery address
             const pr = previewPart.output as {

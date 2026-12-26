@@ -17,7 +17,7 @@ export const GENIE_INVALID_SCRIPT =
   "Invalid request for Genie — I'm only here to help you explore menus, check safety rules, and order food on Twiggy. What would you like to have today?";
 
 export const GENIE_ORDER_PLACED_SCRIPT =
-  "Awesome! Your order has been placed and sent to the kitchen. You can track it live right here!";
+  "Your order has been successfully placed.";
 
 export const WELCOME_AUDIO_PATH = "/audio/genie-welcome.mp3";
 export const INVALID_AUDIO_PATH = "/audio/genie-invalid.mp3";
@@ -507,7 +507,9 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
   // 1. Pre-generated studio Aoede WAVs (welcome, invalid request, order placed) — ALWAYS pure Aoede!
   if (job.staticUrl) {
     const src = preloadedStaticAudio.get(job.staticUrl) || job.staticUrl;
-    const ok = await playAudioUrl(src, gen, job.messageId, STATIC_CLIP_PLAYBACK_RATE);
+    const rate =
+      job.staticUrl === ORDER_PLACED_AUDIO_PATH ? 1.0 : STATIC_CLIP_PLAYBACK_RATE;
+    const ok = await playAudioUrl(src, gen, job.messageId, rate);
     if (ok || gen !== queueGeneration) {
       if (ok) notifyRevealComplete(job.messageId);
       currentJobMessageId = null;
