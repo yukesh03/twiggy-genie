@@ -32,7 +32,7 @@ function formatForSweetSpeech(raw: string): string {
     .replace(/[\u{1F300}-\u{1FAFF}]/gu, "")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 750);
+    .slice(0, 420);
 }
 
 function wrapPcmToWav(
@@ -129,13 +129,13 @@ export async function POST(req: Request) {
 
   const geminiKey = getGeminiApiKey();
   if (geminiKey) {
-    // Quota-aware failover chain — ALL use the exact same `Aoede` voice so Genie's voice
-    // stays consistent even when one model's free-tier quota hits HTTP 429.
+    // Quota-aware failover chain — ALL locked strictly to the exact same `Aoede` voice.
+    // Put `gemini-3.1-flash-tts-preview` first because `3.8-*` free-tier models frequently 429 on cold starts.
     const chain: Array<{ model: string; timeoutMs: number }> = [
+      { model: "gemini-3.1-flash-tts-preview", timeoutMs: 15000 },
       { model: "gemini-3.8-flash-tts", timeoutMs: 6000 },
       { model: "gemini-3.8-flash-lite-tts", timeoutMs: 6000 },
-      { model: "gemini-3.1-flash-tts-preview", timeoutMs: 6500 },
-      { model: "gemini-2.5-flash-preview-tts", timeoutMs: 10500 },
+      { model: "gemini-2.5-flash-preview-tts", timeoutMs: 14000 },
     ];
     const now = Date.now();
     const candidates = chain.filter(
@@ -204,36 +204,9 @@ export async function POST(req: Request) {
     }
   }
 
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
-  if (openaiKey) {
-    const res = await fetch("https://api.openai.com/v1/audio/speech", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${openaiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "tts-1",
-        voice: "nova",
-        input: cleanText,
-        format: "mp3",
-      }),
-    });
-    if (res.ok) {
-      const buf = Buffer.from(await res.arrayBuffer());
-      return new Response(new Uint8Array(buf), {
-        status: 200,
-        headers: {
-          "Content-Type": "audio/mpeg",
-          "Cache-Control": "private, max-age=3600",
-          "X-Twiggy-TTS": "openai-nova",
-        },
-      });
-    }
-  }
-
+  // Never silently swap to a different provider/voice (e.g., OpenAI `nova` or OS robotic TTS).
   return NextResponse.json(
-    { ok: false, code: "TTS_UNAVAILABLE", message: "Cloud TTS unavailable; using browser voice fallback." },
+    { ok: false, code: "TTS_UNAVAILABLE", message: "Genie Aoede voice is temporarily busy." },
     { status: 503 }
   );
 }

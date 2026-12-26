@@ -17,9 +17,9 @@ function cleanSpokenTranscript(raw: string): string {
     .replace(/\brs\.?\s*(\d+)/gi, "₹$1")
     .trim();
 
-  // Filter out phantom markers returned by STT models on quiet clips
+  // Filter out phantom markers & common background-noise hallucinations from STT models
   if (
-    /^(?:\[?\s*(?:silence|silent|no\s+speech|none|empty|inaudible|background\s+noise|music|applause|blank_audio)\s*\]?|\.{1,3}|-+)$/i.test(
+    /^(?:\[?\s*(?:silence|silent|no\s+speech|none|empty|inaudible|background\s+noise|music|applause|blank_audio|laughter|cough|sigh|uh+|um+|hmm+|ah+)\s*\]?|(?:thank\s+you|thanks)\s+for\s+(?:watching|listening)\.?|please\s+subscribe\.?|subscribe\.?|bye\.?|\.{1,3}|-+)$/i.test(
       cleaned
     )
   ) {
@@ -137,7 +137,7 @@ export async function POST(req: Request) {
     // Backend silence gate: never invoke Gemini on empty/quiet clips (prevents hallucinations & 429s)
     if (mimeType === "audio/wav") {
       const stats = analyzePcmWavSilence(audioBuf);
-      if (stats.isWav && (stats.durationSec < 0.25 || stats.peak < 0.035 || stats.rms < 0.008)) {
+      if (stats.isWav && (stats.durationSec < 0.3 || stats.peak < 0.045 || stats.rms < 0.011)) {
         return NextResponse.json({
           ok: true,
           transcript: "",

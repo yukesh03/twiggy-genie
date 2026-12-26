@@ -48,12 +48,15 @@ import { PreviewReceipt } from "./PreviewReceipt";
 import { LiveOrderTracker } from "./LiveOrderTracker";
 import {
   GENIE_INVALID_SCRIPT,
+  GENIE_ORDER_PLACED_SCRIPT,
   INVALID_AUDIO_PATH,
+  ORDER_PLACED_AUDIO_PATH,
   VoiceMicButton,
   VoiceOutputToggle,
   enqueueSpeech,
   preloadStaticAudio,
   subscribeSpeechProgress,
+  unlockAudioPlayback,
   type SpeechProgressState,
 } from "./VoiceControls";
 import { ProfileModal } from "./ProfileModal";
@@ -312,6 +315,10 @@ export function GenieWorkspace({
             .reverse()
             .find((tp) => tp.type === "tool-preview_order" && tp.output?.ok);
 
+          const placedPart = [...toolParts]
+            .reverse()
+            .find((tp) => tp.type === "tool-place_order" && tp.output?.ok);
+
           const text = last.parts
             .filter((p): p is { type: "text"; text: string } => p.type === "text")
             .map((p) => p.text)
@@ -319,7 +326,12 @@ export function GenieWorkspace({
             .trim();
 
           let spoken = text;
-          if (previewPart?.output) {
+          let staticAudioUrl: string | undefined;
+          if (placedPart?.output) {
+            // Instant studio Aoede confirmation — keeps voice 100% consistent across order placement!
+            spoken = GENIE_ORDER_PLACED_SCRIPT;
+            staticAudioUrl = ORDER_PLACED_AUDIO_PATH;
+          } else if (previewPart?.output) {
             const pr = previewPart.output as {
               restaurant?: { name?: string };
               pricing?: { total?: number };
@@ -335,19 +347,15 @@ export function GenieWorkspace({
             const rawList = (dishesPart.output.dishes ?? dishesPart.output.menu ?? []) as EvaluatedDish[];
             const safeTop = rawList.filter((d) => d.isSafeForUser !== false).slice(0, 3);
             if (safeTop.length > 0) {
-              const lines = safeTop.map((d, idx) => {
-                const label = idx === 0 ? "First" : idx === 1 ? "Next" : "And third";
-                const spice =
-                  d.spiceLevel >= 4 ? "very spicy" : d.spiceLevel === 3 ? "spicy" : "mild";
-                const jain = d.jainFriendly ? ", Jain friendly" : "";
-                return `${label}, ${d.name} for ${d.price} rupees, ${spice}${jain}, ready in about ${d.etaMinutes} minutes.`;
-              });
+              const itemsText = safeTop
+                .map((d) => `${d.name} for ${d.price} rupees`)
+                .join(", ");
               const lead =
                 text.toLowerCase().includes("couldn't find") ||
                 text.toLowerCase().includes("can't add")
-                  ? `${text.split("\n")[0]} Here are safe alternatives instead.`
-                  : "Here are the top options for you.";
-              spoken = `${lead} ${lines.join(" ")} Which one would you like to have?`;
+                  ? `${text.split("\n")[0]} Safe alternatives:`
+                  : "Here are your top picks:";
+              spoken = `${lead} ${itemsText}. Which one would you like?`;
             }
           }
 
@@ -356,7 +364,7 @@ export function GenieWorkspace({
               text.startsWith("Invalid request for Genie") ||
               /outside what i can help with/i.test(text);
             enqueueSpeech(isInvalidReply ? GENIE_INVALID_SCRIPT : spoken, {
-              staticUrl: isInvalidReply ? INVALID_AUDIO_PATH : undefined,
+              staticUrl: staticAudioUrl ?? (isInvalidReply ? INVALID_AUDIO_PATH : undefined),
               messageId: last.id,
             });
           }
@@ -397,6 +405,7 @@ export function GenieWorkspace({
   const handleSendText = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || isStreaming) return;
+    unlockAudioPlayback();
     lastSentTextRef.current = trimmed;
     clearError();
     setInput("");
