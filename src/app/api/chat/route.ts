@@ -17,6 +17,7 @@ import { resolveLlmProvider } from "@/lib/agent/provider";
 import { buildGenieSystemPrompt } from "@/lib/agent/prompts";
 import { connectTwiggyMcpBridge } from "@/lib/agent/mcp-bridge";
 import { runDeterministicDemoAgent } from "@/lib/agent/deterministic-fallback";
+import { detectHinglish, isOffTopicForGenie } from "@/lib/hinglish";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -106,6 +107,34 @@ export async function POST(req: Request) {
       textContent,
     });
   };
+
+  // Instant code-level scope guard: reject clearly unrelated prompts cleanly in both LLM and demo modes
+  if (isOffTopicForGenie(lastUserText)) {
+    const hinglish = detectHinglish(lastUserText);
+    const refusal = hinglish
+      ? "Yeh response Genie ke liye valid nahi hai — main sirf Twiggy par khana, menus aur orders mein madad kar sakta hoon. Aaj kya khana chahenge?"
+      : "Invalid request for Genie — I'm only here to help you explore menus, check safety rules, and order food on Twiggy. What would you like to have today?";
+    const msgId = createId("msg");
+    const txtId = createId("txt");
+    await saveAssistant(refusal, [{ type: "text", text: refusal }]);
+    const { createUIMessageStream, createUIMessageStreamResponse } = await import("ai");
+    const stream = createUIMessageStream({
+      execute: ({ writer }) => {
+        writer.write({ type: "start", messageId: msgId });
+        writer.write({ type: "text-start", id: txtId });
+        writer.write({ type: "text-delta", id: txtId, delta: refusal });
+        writer.write({ type: "text-end", id: txtId });
+        writer.write({ type: "finish" });
+      },
+    });
+    return createUIMessageStreamResponse({
+      headers: {
+        "X-Twiggy-Thread-Id": threadId,
+        "X-Twiggy-Provider": "scope-guard",
+      },
+      stream,
+    });
+  }
 
   // Connect Genie to the exact same Twiggy MCP server via official MCP SDK Client
   const bridge = await connectTwiggyMcpBridge(user, {

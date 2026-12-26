@@ -128,3 +128,27 @@ export function parseEtaHint(text: string): number | null {
   }
   return null;
 }
+
+/**
+ * Detects requests clearly unrelated to food ordering, restaurants, carts,
+ * orders, delivery, diet/allergens, or simple greetings/help.
+ */
+export function isOffTopicForGenie(text: string): boolean {
+  const lower = text.trim().toLowerCase();
+  if (!lower) return false;
+
+  // Always allow if any food / Twiggy domain term is present
+  const foodDomainRe =
+    /\b(food|eat|hungry|crav|meal|breakfast|lunch|dinner|snack|brunch|order|cart|menu|dish|dishes|restaurant|kitchen|cafe|hub|biryani|dosa|idli|vada|upma|paneer|chicken|mutton|prawn|shrimp|crab|fish|egg|rice|fried|noodle|schezwan|chinese|south\s*indian|north\s*indian|street\s*food|chaat|dessert|sweet|brownie|jamun|rasmalai|custard|salad|khichdi|paratha|bhature|pav|puri|dabeli|roll|tikka|curry|masala|dal|roti|naan|veg|vegetarian|nonveg|non-veg|jain|eggetarian|spicy|teekha|tikha|mild|sweet|meetha|allergy|allergic|allergen|peanut|shellfish|dairy|gluten|soy|soya|tree.?nut|budget|rupees?|inr|₹|rs\.?|eta|deliver|delivery|track|cancel|swap|replace|make it|usual|reorder|favorite|favourite|suggest|recommend|pick|picks|safe|top.?rated|open|closed|address|location|rain|baarish|weather|r\d{3}|d\d{4}|yes|yeah|yep|confirm|haan|ha|ji|pakka|no|nope|nah|stop|wait|cancel|khana|nashta|kuch|batao|bhejo|mangwa|hi|hello|hey|help|thanks|thank you|bye|good morning|good evening|good afternoon|something nice|anything|surprise me|spice house|dosa junction|chaat point|dosa house|dosa darbar|green cafe|biryani hub|sweet co|biryani corner)\b/i;
+
+  if (foodDomainRe.test(lower)) return false;
+
+  const offTopicRe =
+    /\b(code|python|javascript|java|c\+\+|html|css|sql|react|program|debug|algorithm|homework|math|equation|integral|derivative|solve|capital of|president|prime minister|minister|election|politics|history|world war|geography|physics|chemistry|biology|quantum|planet|solar system|bitcoin|crypto|stock|nifty|sensex|share market|movie|film|actor|actress|song|lyrics|cricket|football|soccer|ipl|match score|joke|poem|story|essay|email|resume|letter|translate|grammar|meaning of|who is|who was|what is|why is|how does|when was|write a|generate a|explain|define|car|phone|laptop|iphone|game|minecraft|valorant|exam|college|visa|passport|flight|hotel|train|bus|doctor|medicine|disease|symptom|lawyer|tax)\b/i;
+
+  if (offTopicRe.test(lower)) return true;
+
+  // Multi-word input with zero food/ordering words is also off-topic
+  const wordCount = lower.split(/\s+/).filter(Boolean).length;
+  return wordCount >= 4;
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import restaurants from "../data/restaurants.json";
+import intents from "../data/intents.json";
 import { sanitizeUntrustedText } from "@/lib/prompt-guard";
 import {
   evaluateDishSafety,
@@ -11,6 +12,7 @@ import {
 import { calculateEta, calculatePricing, haversineDistanceKm } from "@/lib/geo";
 import {
   detectHinglish,
+  isOffTopicForGenie,
   parseBudgetHint,
   parseEtaHint,
   parseQuantityHint,
@@ -124,5 +126,16 @@ describe("ETA, pricing, and Hinglish parsers", () => {
     expect(parseQuantityHint("a dessert under 150")).toBeNull();
     expect(parseQuantityHint("get me menu of R001")).toBeNull();
     expect(parseQuantityHint("do plate paneer biryani")).toBe(2);
+  });
+
+  it("blocks off-topic prompts while allowing all 40 Twiggy intents", () => {
+    for (const intent of intents) {
+      expect(isOffTopicForGenie(intent.text)).toBe(false);
+    }
+    expect(isOffTopicForGenie("Show top rated safe picks")).toBe(false);
+    expect(isOffTopicForGenie("write python code for quicksort")).toBe(true);
+    expect(isOffTopicForGenie("what is the capital of France")).toBe(true);
+    expect(isOffTopicForGenie("tell me a funny joke")).toBe(true);
+    expect(isOffTopicForGenie("who won the cricket match yesterday")).toBe(true);
   });
 });

@@ -10,6 +10,7 @@ import {
 } from "@/lib/guardrails";
 import {
   detectHinglish,
+  isOffTopicForGenie,
   parseBudgetHint,
   parseEtaHint,
   parseQuantityHint,
@@ -101,6 +102,16 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
       const hinglish = detectHinglish(userText);
 
       try {
+        // 0. Strict off-topic guardrail (no unrelated Q&A, spoken aloud too when Voice is ON)
+        if (isOffTopicForGenie(userText)) {
+          await emitText(
+            hinglish
+              ? "Yeh response Genie ke liye valid nahi hai — main sirf Twiggy par khana, menus aur orders mein madad kar sakta hoon. Aaj kya khana chahenge?"
+              : "That request isn't related to Twiggy Genie — I'm only here to help you explore menus, check safety rules, and order food. What would you like to have today?"
+          );
+          return;
+        }
+
         // 1. Explicit confirmation -> attempt place_order (code-gated!)
         if (isExplicitConfirmation(userText) && lower.length < 80) {
           const cartRes = await emitTool("view_cart", {});
@@ -253,8 +264,8 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
           return;
         }
 
-        // 5. Contextual weather / time-of-day suggestions
-        if (/\b(suggest|weather|rain|baarish|mood|what should i eat|recommend)\b/.test(lower) && !/\b(spice house|r0\d\d)\b/.test(lower)) {
+        // 5. Contextual weather / time-of-day / top-rated safe suggestions
+        if (/\b(suggest|weather|rain|baarish|mood|what should i eat|recommend|top.?rated|safe\s+picks?)\b/.test(lower) && !/\b(spice house|r0\d\d)\b/.test(lower)) {
           const s = await emitTool("get_suggestions", {});
           const weather = s.data.weather as { temperatureC: number; condition: string; suggestionHeadline: string } | undefined;
           const dishes = (s.data.dishes as Array<{ name: string; restaurantName: string; price: number; etaMinutes: number }>) ?? [];
@@ -263,7 +274,7 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
             .map((d) => `• **${d.name}** (${d.restaurantName}) — ₹${d.price}, ~${d.etaMinutes} min`)
             .join("\n");
           await emitText(
-            `${weather?.suggestionHeadline ?? "Top safe picks right now"} (${weather?.temperatureC ?? 25}°C, ${weather?.condition ?? "Clear"}):\n\n${topList}\n\nTell me which one you'd like me to add to your cart!`
+            `${weather?.suggestionHeadline ?? "Top safe picks right now"} (${weather?.temperatureC ?? 25}°C, ${weather?.condition ?? "Clear"}):\n\n${topList}\n\nWhich one would you like to have?`
           );
           return;
         }

@@ -46,7 +46,7 @@ import { MarkdownText } from "./MarkdownText";
 import { DishCard } from "./DishCard";
 import { PreviewReceipt } from "./PreviewReceipt";
 import { LiveOrderTracker } from "./LiveOrderTracker";
-import { VoiceMicButton, VoiceOutputToggle, speakText } from "./VoiceControls";
+import { VoiceMicButton, VoiceOutputToggle, enqueueSpeech } from "./VoiceControls";
 import { ProfileModal } from "./ProfileModal";
 import { LocationModal } from "./LocationModal";
 
@@ -168,20 +168,77 @@ export function GenieWorkspace({
     if (user) void refreshCart();
   }, [user, refreshSuggestions, refreshCart]);
 
-  // Refresh cart whenever a streamed assistant turn completes
+  // Refresh cart whenever a streamed assistant turn completes & narrate queued results cleanly
   useEffect(() => {
     if (status === "ready" && user) {
       void refreshCart();
-      // Optionally read latest assistant message aloud (Bonus Voice Out)
       if (voiceOut && messages.length > 0) {
         const last = messages[messages.length - 1];
         if (last.role === "assistant" && last.id !== lastSpokenIdRef.current) {
           lastSpokenIdRef.current = last.id;
+
+          // Build a rich spoken summary of any dishes/menus/preview displayed alongside text
+          const toolParts = last.parts.filter((p) => p.type.startsWith("tool-")) as Array<{
+            type: string;
+            output?: Record<string, unknown>;
+          }>;
+          const dishesPart = [...toolParts]
+            .reverse()
+            .find((tp) => {
+              const name = tp.type.replace(/^tool-/, "");
+              return (
+                tp.output?.ok &&
+                ((name === "get_suggestions" && Array.isArray(tp.output.dishes)) ||
+                  (name === "search_dishes" && Array.isArray(tp.output.dishes)) ||
+                  (name === "get_menu" && Array.isArray(tp.output.dishes)) ||
+                  (name === "get_restaurant" && Array.isArray(tp.output.menu)))
+              );
+            });
+
+          const previewPart = [...toolParts]
+            .reverse()
+            .find((tp) => tp.type === "tool-preview_order" && tp.output?.ok);
+
           const text = last.parts
             .filter((p): p is { type: "text"; text: string } => p.type === "text")
             .map((p) => p.text)
-            .join(" ");
-          if (text) speakText(text);
+            .join(" ")
+            .trim();
+
+          let spoken = text;
+          if (previewPart?.output) {
+            const pr = previewPart.output as {
+              restaurant?: { name?: string };
+              pricing?: { total?: number };
+              eta?: { total_eta_minutes?: number };
+              items?: Array<{ name?: string; quantity?: number }>;
+            };
+            const itemStr = (pr.items ?? [])
+              .slice(0, 2)
+              .map((i) => `${i.quantity ?? 1} ${i.name ?? "dish"}`)
+              .join(" and ");
+            spoken = `Here's your order preview from ${pr.restaurant?.name ?? "the restaurant"}: ${itemStr}, for ${pr.pricing?.total ?? 0} rupees total, arriving in about ${pr.eta?.total_eta_minutes ?? 25} minutes. Would you like me to place this order?`;
+          } else if (dishesPart?.output) {
+            const rawList = (dishesPart.output.dishes ?? dishesPart.output.menu ?? []) as EvaluatedDish[];
+            const safeTop = rawList.filter((d) => d.isSafeForUser !== false).slice(0, 3);
+            if (safeTop.length > 0) {
+              const lines = safeTop.map((d, idx) => {
+                const label = idx === 0 ? "First" : idx === 1 ? "Next" : "And third";
+                const spice =
+                  d.spiceLevel >= 4 ? "very spicy" : d.spiceLevel === 3 ? "spicy" : "mild";
+                const jain = d.jainFriendly ? ", Jain friendly" : "";
+                return `${label}, ${d.name} for ${d.price} rupees, ${spice}${jain}, ready in about ${d.etaMinutes} minutes.`;
+              });
+              const lead =
+                text.toLowerCase().includes("couldn't find") ||
+                text.toLowerCase().includes("can't add")
+                  ? `${text.split("\n")[0]} Here are safe alternatives instead.`
+                  : "Here are the top options for you.";
+              spoken = `${lead} ${lines.join(" ")} Which one would you like to have?`;
+            }
+          }
+
+          if (spoken) enqueueSpeech(spoken);
         }
       }
     }
