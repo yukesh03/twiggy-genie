@@ -35,6 +35,7 @@ export interface SpeechProgressState {
 interface SpeechJob {
   text: string;
   staticUrl?: string;
+  fallbackStaticUrl?: string;
   messageId?: string;
 }
 
@@ -184,7 +185,8 @@ function cleanSpeechText(raw: string): string {
 function playAudioUrl(
   url: string,
   gen: number,
-  messageId?: string
+  messageId?: string,
+  range?: { start: number; end: number }
 ): Promise<boolean> {
   return new Promise((resolve) => {
     if (gen !== queueGeneration) {
@@ -196,6 +198,8 @@ function playAudioUrl(
       resolve(false);
       return;
     }
+    const rStart = range?.start ?? 0;
+    const rEnd = range?.end ?? 1;
     clearProgressLoops();
     audio.muted = false;
     audio.src = url;
@@ -204,11 +208,12 @@ function playAudioUrl(
     const tick = () => {
       if (gen !== queueGeneration) return;
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
-      const prog = dur > 0 ? Math.min(1, Math.max(0, audio.currentTime / dur)) : 0.02;
+      const local = dur > 0 ? Math.min(1, Math.max(0, audio.currentTime / dur)) : 0.02;
+      const globalProg = rStart + (rEnd - rStart) * local;
       emitSpeechState({
         isSpeaking: true,
         messageId: messageId ?? null,
-        progress: prog,
+        progress: globalProg,
       });
       if (!audio.paused && !audio.ended) {
         currentRaf = window.requestAnimationFrame(tick);
@@ -221,13 +226,13 @@ function playAudioUrl(
       emitSpeechState({
         isSpeaking: true,
         messageId: messageId ?? null,
-        progress: 0.01,
+        progress: Math.max(0.01, rStart),
       });
       currentRaf = window.requestAnimationFrame(tick);
     };
     audio.onended = () => {
       clearProgressLoops();
-      emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: 1 });
+      emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: rEnd });
       resolve(true);
     };
     audio.onerror = () => {
@@ -239,6 +244,15 @@ function playAudioUrl(
       resolve(false);
     });
   });
+}
+
+function trimToNaturalLength(clean: string, maxChars = 260): string {
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  const lastEnd = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
+  if (lastEnd >= 80) return slice.slice(0, lastEnd + 1).trim();
+  const lastSpace = slice.lastIndexOf(" ");
+  return (lastSpace >= 80 ? slice.slice(0, lastSpace) : slice).trim();
 }
 
 async function fetchAoedeAudioBlob(
@@ -278,23 +292,33 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
     if (ok || gen !== queueGeneration) return;
   }
 
-  // 2. Cloud Gemini TTS locked strictly to `Aoede` (consistent voice everywhere!)
+  // 2. Single quota-friendly cloud Gemini TTS call locked strictly to `Aoede`
+  //    (Avoids 3x RPM quota burn while keeping text-to-voice sweep smoothly synced!)
   const clean = cleanSpeechText(job.text);
   if (!clean) return;
+  const concise = trimToNaturalLength(clean, 260);
+  if (!concise) return;
 
   const ac = new AbortController();
   currentAbort = ac;
 
   try {
-    const blob = await fetchAoedeAudioBlob(clean, ac.signal);
-    if (!blob || gen !== queueGeneration) return;
+    const blob = await fetchAoedeAudioBlob(concise, ac.signal);
+    if (blob && gen === queueGeneration) {
+      const url = URL.createObjectURL(blob);
+      currentBlobUrl = url;
+      await playAudioUrl(url, gen, job.messageId);
+      if (currentBlobUrl === url) {
+        URL.revokeObjectURL(url);
+        currentBlobUrl = null;
+      }
+      return;
+    }
 
-    const url = URL.createObjectURL(blob);
-    currentBlobUrl = url;
-    await playAudioUrl(url, gen, job.messageId);
-    if (currentBlobUrl === url) {
-      URL.revokeObjectURL(url);
-      currentBlobUrl = null;
+    // If cloud TTS was temporarily unavailable on e.g. place_order, still play preloaded Aoede clip!
+    if (job.fallbackStaticUrl && gen === queueGeneration) {
+      const src = preloadedStaticAudio.get(job.fallbackStaticUrl) || job.fallbackStaticUrl;
+      await playAudioUrl(src, gen, job.messageId);
     }
   } finally {
     if (currentAbort === ac) currentAbort = null;
@@ -328,7 +352,7 @@ async function drainQueue() {
  */
 export function enqueueSpeech(
   raw: string,
-  opts?: { staticUrl?: string; messageId?: string }
+  opts?: { staticUrl?: string; fallbackStaticUrl?: string; messageId?: string }
 ) {
   if (typeof window === "undefined") return;
   const cleaned = cleanSpeechText(raw);
@@ -340,6 +364,7 @@ export function enqueueSpeech(
   speechQueue.push({
     text: cleaned,
     staticUrl: opts?.staticUrl,
+    fallbackStaticUrl: opts?.fallbackStaticUrl,
     messageId: opts?.messageId,
   });
   void drainQueue();
@@ -350,17 +375,18 @@ export function speakText(raw: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal Animated Mic Button with Silent Background VAD Auto-Stop (Draft-Only)
+// Minimal Animated Mic Button with Adaptive Soft-Voice DSP + Manual-Only Lock
 // ---------------------------------------------------------------------------
-const SILENCE_AUTO_STOP_MS = 2000;
+const SILENCE_AUTO_STOP_MS = 1600;
 const NO_SPEECH_TIMEOUT_MS = 10000;
-const CALIBRATION_MS = 350;
+const CALIBRATION_MS = 300;
 const CLIENT_TRANSCRIBE_TIMEOUT_MS = 9500;
 
 function encodePcmToWav(
   chunks: Float32Array[],
   sourceSampleRate: number,
-  speechThreshold: number
+  speechThreshold: number,
+  noiseFloor: number
 ): { blob: Blob | null } {
   const targetRate = 16000;
   let totalLength = 0;
@@ -372,9 +398,13 @@ function encodePcmToWav(
     offset += c.length;
   }
 
+  // Downsample to 16 kHz mono + apply gentle 85 Hz high-pass filter to strip fan/AC rumble
   const ratio = sourceSampleRate / targetRate;
   const rawLen = Math.max(1, Math.round(merged.length / ratio));
   const raw16 = new Float32Array(rawLen);
+  const hpAlpha = Math.exp((-2 * Math.PI * 85) / targetRate);
+  let prevX = 0;
+  let prevY = 0;
   let peak = 0;
 
   for (let i = 0; i < rawLen; i++) {
@@ -386,17 +416,20 @@ function encodePcmToWav(
       sum += merged[j];
       count++;
     }
-    const sample = count > 0 ? sum / count : merged[start] ?? 0;
-    raw16[i] = sample;
-    const abs = Math.abs(sample);
+    const x = count > 0 ? sum / count : merged[start] ?? 0;
+    const y = hpAlpha * (prevY + x - prevX);
+    prevX = x;
+    prevY = y;
+    raw16[i] = y;
+    const abs = Math.abs(y);
     if (abs > peak) peak = abs;
   }
 
-  // Only reject pure digital silence before trimming (avoid long waiting silence diluting RMS!)
-  if (peak < 0.045) return { blob: null };
+  // Sensitive soft-voice floor: accepts quiet speech (~0.015 peak) while rejecting pure digital silence
+  if (peak < 0.015) return { blob: null };
 
-  const frameWin = 320;
-  const trimThresh = Math.max(0.022, speechThreshold * 0.65);
+  const frameWin = 320; // 20ms frames at 16kHz
+  const trimThresh = Math.max(0.006, Math.min(speechThreshold * 0.55, noiseFloor * 2.1 + 0.004));
   let firstActive = 0;
   let lastActive = rawLen - 1;
   let foundActive = false;
@@ -415,23 +448,34 @@ function encodePcmToWav(
   }
   if (!foundActive) return { blob: null };
 
-  const pad = Math.round(targetRate * 0.22);
+  const pad = Math.round(targetRate * 0.24);
   const trimStart = Math.max(0, firstActive - pad);
   const trimEnd = Math.min(rawLen, lastActive + pad);
   const finalLen = trimEnd - trimStart;
-  if (finalLen < targetRate * 0.3) return { blob: null };
+  if (finalLen < targetRate * 0.25) return { blob: null };
 
-  // Check RMS on the trimmed active speech segment instead of the entire clip
+  // Measure SNR strictly on the trimmed active speech segment
   let activeSumSq = 0;
+  let activePeak = 0;
   for (let i = trimStart; i < trimEnd; i++) {
-    activeSumSq += raw16[i] * raw16[i];
+    const s = raw16[i];
+    const abs = Math.abs(s);
+    if (abs > activePeak) activePeak = abs;
+    activeSumSq += s * s;
   }
   const activeRms = Math.sqrt(activeSumSq / Math.max(1, finalLen));
-  if (activeRms < 0.012) return { blob: null };
+  const minRequiredRms = Math.max(0.0038, noiseFloor * 1.9);
+  if (activeRms < minRequiredRms || activePeak < 0.015) return { blob: null };
+
+  // Software speech normalization: boost soft/low voices up to crisp studio level (~0.72 peak, max 12x gain)
+  const targetPeak = 0.72;
+  const gain = Math.min(12, Math.max(1, targetPeak / activePeak));
 
   const downsampled = new Int16Array(finalLen);
   for (let i = 0; i < finalLen; i++) {
-    const clamped = Math.max(-1, Math.min(1, raw16[trimStart + i]));
+    // Gentle soft-clip limiter so loud shouts never distort into harsh clipping
+    const boosted = raw16[trimStart + i] * gain;
+    const clamped = Math.tanh(boosted * 1.05);
     downsampled[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
   }
 
@@ -481,7 +525,8 @@ export function VoiceMicButton({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const startedAtRef = useRef(0);
   const noiseSamplesRef = useRef<number[]>([]);
-  const speechThresholdRef = useRef(0.028);
+  const noiseFloorRef = useRef(0.002);
+  const speechThresholdRef = useRef(0.011);
   const consecutiveLoudRef = useRef(0);
   const activeFramesRef = useRef(0);
   const speechDetectedRef = useRef(false);
@@ -644,8 +689,9 @@ export function VoiceMicButton({
     const wasUserClick = userClickedMicRef.current;
     const captured = pcmChunksRef.current;
     const rate = sampleRateRef.current;
-    const heardSpeech = speechDetectedRef.current && activeFramesRef.current >= 3;
+    const heardSpeech = speechDetectedRef.current && activeFramesRef.current >= 2;
     const thresh = speechThresholdRef.current;
+    const floor = noiseFloorRef.current;
     pcmChunksRef.current = [];
     cleanupHardware();
 
@@ -664,7 +710,7 @@ export function VoiceMicButton({
       return;
     }
 
-    const encoded = encodePcmToWav(captured, rate, thresh);
+    const encoded = encodePcmToWav(captured, rate, thresh, floor);
     if (!encoded.blob) {
       userClickedMicRef.current = false;
       finishingRef.current = false;
@@ -683,7 +729,8 @@ export function VoiceMicButton({
     finishingRef.current = false;
     pcmChunksRef.current = [];
     noiseSamplesRef.current = [];
-    speechThresholdRef.current = 0.036;
+    noiseFloorRef.current = 0.002;
+    speechThresholdRef.current = 0.011;
     consecutiveLoudRef.current = 0;
     activeFramesRef.current = 0;
     speechDetectedRef.current = false;
@@ -731,7 +778,9 @@ export function VoiceMicButton({
         let sumSq = 0;
         for (let i = 0; i < input.length; i += 4) sumSq += input[i] * input[i];
         const rms = Math.sqrt(sumSq / (input.length / 4));
-        setLevel(Math.max(0.18, Math.min(1, rms * 7)));
+        // Scale visual green waveform relative to the adaptive threshold so soft voices animate vividly
+        const visualGain = Math.min(28, 0.7 / Math.max(0.01, speechThresholdRef.current));
+        setLevel(Math.max(0.18, Math.min(1, rms * visualGain)));
 
         const now = Date.now();
         const elapsedMs = now - startedAtRef.current;
@@ -741,18 +790,19 @@ export function VoiceMicButton({
           return;
         }
         if (noiseSamplesRef.current.length > 0) {
-          const avg =
-            noiseSamplesRef.current.reduce((s, v) => s + v, 0) /
-            noiseSamplesRef.current.length;
-          const floor = Math.max(0.003, Math.min(0.05, avg));
-          speechThresholdRef.current = Math.max(0.036, floor * 3.5);
+          const sorted = [...noiseSamplesRef.current].sort((a, b) => a - b);
+          const median = sorted[Math.floor(sorted.length / 2)] ?? 0.002;
+          const floor = Math.max(0.001, Math.min(0.03, median));
+          noiseFloorRef.current = floor;
+          // Adaptive SNR gate: catches quiet voices in quiet rooms while ignoring steady fan hum
+          speechThresholdRef.current = Math.max(0.010, floor * 2.5);
           noiseSamplesRef.current = [];
           setSpeechState("waiting");
         }
 
         if (rms >= speechThresholdRef.current) {
           consecutiveLoudRef.current += 1;
-          if (consecutiveLoudRef.current >= 3) {
+          if (consecutiveLoudRef.current >= 2) {
             speechDetectedRef.current = true;
             activeFramesRef.current += 1;
             silenceSinceRef.current = null;

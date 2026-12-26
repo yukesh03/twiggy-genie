@@ -284,7 +284,7 @@ export function GenieWorkspace({
     }
   }, [messages, voiceOut, user]);
 
-  // Reconcile cart once a turn completes & narrate dishes/previews via FIFO queue
+  // Reconcile cart once a turn completes & speak the EXACT text below cards/preview/orders in sync!
   useEffect(() => {
     if (status === "ready" && user) {
       void refreshCart();
@@ -293,31 +293,16 @@ export function GenieWorkspace({
         if (last.role === "assistant" && last.id !== lastSpokenIdRef.current) {
           lastSpokenIdRef.current = last.id;
 
-          // Build a rich spoken summary of any dishes/menus/preview displayed alongside text
           const toolParts = last.parts.filter((p) => p.type.startsWith("tool-")) as Array<{
             type: string;
             output?: Record<string, unknown>;
           }>;
-          const dishesPart = [...toolParts]
-            .reverse()
-            .find((tp) => {
-              const name = tp.type.replace(/^tool-/, "");
-              return (
-                tp.output?.ok &&
-                ((name === "get_suggestions" && Array.isArray(tp.output.dishes)) ||
-                  (name === "search_dishes" && Array.isArray(tp.output.dishes)) ||
-                  (name === "get_menu" && Array.isArray(tp.output.dishes)) ||
-                  (name === "get_restaurant" && Array.isArray(tp.output.menu)))
-              );
-            });
-
-          const previewPart = [...toolParts]
-            .reverse()
-            .find((tp) => tp.type === "tool-preview_order" && tp.output?.ok);
-
           const placedPart = [...toolParts]
             .reverse()
             .find((tp) => tp.type === "tool-place_order" && tp.output?.ok);
+          const previewPart = [...toolParts]
+            .reverse()
+            .find((tp) => tp.type === "tool-preview_order" && tp.output?.ok);
 
           const text = last.parts
             .filter((p): p is { type: "text"; text: string } => p.type === "text")
@@ -325,13 +310,30 @@ export function GenieWorkspace({
             .join(" ")
             .trim();
 
+          // Always speak the ACTUAL text shown below the dish cards / preview / order receipt
+          // so the left-to-right blue text highlight and Aoede voice announce word-for-word in sync!
           let spoken = text;
           let staticAudioUrl: string | undefined;
+          let fallbackStaticUrl: string | undefined;
+
           if (placedPart?.output) {
-            // Instant studio Aoede confirmation — keeps voice 100% consistent across order placement!
-            spoken = GENIE_ORDER_PLACED_SCRIPT;
-            staticAudioUrl = ORDER_PLACED_AUDIO_PATH;
-          } else if (previewPart?.output) {
+            fallbackStaticUrl = ORDER_PLACED_AUDIO_PATH;
+            if (!spoken) {
+              const ord = placedPart.output.order as {
+                restaurantName?: string;
+                total?: number;
+                remainingEtaMinutes?: number;
+                items?: Array<{ name?: string; quantity?: number }>;
+              } | undefined;
+              const itemsStr = (ord?.items ?? [])
+                .slice(0, 2)
+                .map((i) => `${i.quantity ?? 1} ${i.name ?? "dish"}`)
+                .join(" and ");
+              spoken = ord
+                ? `Order placed from ${ord.restaurantName ?? "the restaurant"}: ${itemsStr} for ${ord.total ?? 0} rupees, arriving in about ${ord.remainingEtaMinutes ?? 25} minutes.`
+                : GENIE_ORDER_PLACED_SCRIPT;
+            }
+          } else if (previewPart?.output && !spoken) {
             const pr = previewPart.output as {
               restaurant?: { name?: string };
               pricing?: { total?: number };
@@ -343,20 +345,6 @@ export function GenieWorkspace({
               .map((i) => `${i.quantity ?? 1} ${i.name ?? "dish"}`)
               .join(" and ");
             spoken = `Here's your order preview from ${pr.restaurant?.name ?? "the restaurant"}: ${itemStr}, for ${pr.pricing?.total ?? 0} rupees total, arriving in about ${pr.eta?.total_eta_minutes ?? 25} minutes. Would you like me to place this order?`;
-          } else if (dishesPart?.output) {
-            const rawList = (dishesPart.output.dishes ?? dishesPart.output.menu ?? []) as EvaluatedDish[];
-            const safeTop = rawList.filter((d) => d.isSafeForUser !== false).slice(0, 3);
-            if (safeTop.length > 0) {
-              const itemsText = safeTop
-                .map((d) => `${d.name} for ${d.price} rupees`)
-                .join(", ");
-              const lead =
-                text.toLowerCase().includes("couldn't find") ||
-                text.toLowerCase().includes("can't add")
-                  ? `${text.split("\n")[0]} Safe alternatives:`
-                  : "Here are your top picks:";
-              spoken = `${lead} ${itemsText}. Which one would you like?`;
-            }
           }
 
           if (spoken) {
@@ -365,6 +353,7 @@ export function GenieWorkspace({
               /outside what i can help with/i.test(text);
             enqueueSpeech(isInvalidReply ? GENIE_INVALID_SCRIPT : spoken, {
               staticUrl: staticAudioUrl ?? (isInvalidReply ? INVALID_AUDIO_PATH : undefined),
+              fallbackStaticUrl,
               messageId: last.id,
             });
           }

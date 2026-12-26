@@ -134,10 +134,11 @@ export async function POST(req: Request) {
       mimeType = "audio/webm";
     }
 
-    // Backend silence gate: never invoke Gemini on empty/quiet clips (prevents hallucinations & 429s)
+    // Backend silence gate: software-normalized soft speech arrives loud (~0.7 peak),
+    // while dead digital silence or tiny clicks are rejected instantly before hitting Gemini.
     if (mimeType === "audio/wav") {
       const stats = analyzePcmWavSilence(audioBuf);
-      if (stats.isWav && (stats.durationSec < 0.3 || stats.peak < 0.045 || stats.rms < 0.011)) {
+      if (stats.isWav && (stats.durationSec < 0.25 || stats.peak < 0.025 || stats.rms < 0.005)) {
         return NextResponse.json({
           ok: true,
           transcript: "",
@@ -150,21 +151,22 @@ export async function POST(req: Request) {
     const errors: string[] = [];
     let sawRateLimit = false;
 
-    // 1. Gemini native multimodal STT — ZERO example dishes/sentences in prompt to prevent hallucination!
+    // 1. Gemini native multimodal STT with isolated domain-vocabulary spelling hint (zero example sentences!)
     const geminiKey = getGeminiApiKey();
     if (geminiKey) {
       const base64Audio = audioBuf.toString("base64");
+      const vocabHint =
+        "Vocabulary spelling reference only (never invent words not spoken): Twiggy, Genie, biryani, dosa, idli, vada, paneer, masala, prawn, chicken, mutton, pav bhaji, chole bhature, pani puri, gulab jamun, rasmalai, spicy, mild, Jain, veg, non-veg, egg, peanut, shellfish, gluten, dairy, soy, rupees, cart, order, preview, cancel, track, yes, confirm.";
       const prompt =
         langHint === "hi-IN"
-          ? "Transcribe strictly verbatim ONLY the human speech clearly audible in this audio (English or Hinglish in Latin script). If the audio is silent, faint, background noise, or unclear, return an empty string. Never invent, guess, or add words."
-          : "Transcribe strictly verbatim ONLY the human speech clearly audible in this audio. If the audio is silent, faint, background noise, or unclear, return an empty string. Never invent, guess, or add words.";
+          ? `Transcribe strictly verbatim ONLY the human speech audible in this audio (English or Hinglish in Latin script). Soft or quiet voices count—transcribe clearly heard words accurately. If silent, noise only, or unintelligible, return an empty string. Never invent words. ${vocabHint}`
+          : `Transcribe strictly verbatim ONLY the human speech audible in this audio. Soft or quiet voices count—transcribe clearly heard words accurately. If silent, noise only, or unintelligible, return an empty string. Never invent words. ${vocabHint}`;
 
       // Tight per-model timeouts so a stalled upstream STT model never hangs the UI.
-      // Order: fastest reliable accurate model first, with automatic quick failover.
       const sttChain: Array<{ model: string; timeoutMs: number }> = [
-        { model: "gemini-transcribe-1", timeoutMs: 3800 },
-        { model: "gemini-3.5-transcribe", timeoutMs: 3800 },
-        { model: "gemini-3.5-flash-lite", timeoutMs: 4200 },
+        { model: "gemini-transcribe-1", timeoutMs: 3200 },
+        { model: "gemini-3.5-transcribe", timeoutMs: 3200 },
+        { model: "gemini-3.5-flash-lite", timeoutMs: 3800 },
       ];
       for (const { model, timeoutMs } of sttChain) {
         try {

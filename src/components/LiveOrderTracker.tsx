@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { OrderStatus, OrderView } from "@/lib/types";
 import { FoodArt } from "./FoodArt";
+import { playDeliveredChime } from "@/lib/sound-effects";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
 const STAGES: Array<{
@@ -136,6 +137,7 @@ export function LiveOrderTracker({
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const routePathRef = useRef<SVGPathElement | null>(null);
+  const prevStatusRef = useRef<OrderStatus | undefined>(initialOrder?.status);
   // Smooth continuous arc-length fraction s along the route (0 = restaurant, 0.945 = docked at home door!)
   const [riderS, setRiderS] = useState<number>(() => {
     const st = initialOrder?.status;
@@ -191,6 +193,11 @@ export function LiveOrderTracker({
   const statusKey = order?.status;
   useEffect(() => {
     if (!statusKey || statusKey === "CANCELLED") return;
+    // Play joyful arrival chime ONLY when transitioning live into DELIVERED
+    if (prevStatusRef.current && prevStatusRef.current !== "DELIVERED" && statusKey === "DELIVERED") {
+      playDeliveredChime(orderId);
+    }
+    prevStatusRef.current = statusKey;
     const targetS =
       statusKey === "DELIVERED"
         ? 0.945
