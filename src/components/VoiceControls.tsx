@@ -161,12 +161,20 @@ export async function speakText(raw: string): Promise<void> {
   }
 }
 
+const SILENCE_AUTO_STOP_MS = 3000;
+const NO_SPEECH_TIMEOUT_MS = 10000;
+const CALIBRATION_MS = 350;
+
 /**
  * Encodes Float32 PCM chunks downsampled to 16 kHz mono into a universal
- * RIFF/WAVE (`audio/wav`) Blob — eliminates WebM/EBML corruption across
- * Chrome, Edge, Brave, Safari, and Firefox.
+ * RIFF/WAVE (`audio/wav`) Blob, trimming leading/trailing dead silence
+ * so STT hears only the spoken phrase (zero silence hallucinations).
  */
-function encodePcmToWav(chunks: Float32Array[], sourceSampleRate: number): Blob {
+function encodePcmToWav(
+  chunks: Float32Array[],
+  sourceSampleRate: number,
+  speechThreshold: number
+): { blob: Blob | null; rms: number; peak: number } {
   const targetRate = 16000;
   let totalLength = 0;
   for (const c of chunks) totalLength += c.length;
@@ -179,9 +187,12 @@ function encodePcmToWav(chunks: Float32Array[], sourceSampleRate: number): Blob 
 
   // Linear downsample to 16 kHz mono
   const ratio = sourceSampleRate / targetRate;
-  const newLength = Math.max(1, Math.round(merged.length / ratio));
-  const downsampled = new Int16Array(newLength);
-  for (let i = 0; i < newLength; i++) {
+  const rawLen = Math.max(1, Math.round(merged.length / ratio));
+  const raw16 = new Float32Array(rawLen);
+  let peak = 0;
+  let sumSq = 0;
+
+  for (let i = 0; i < rawLen; i++) {
     const start = Math.floor(i * ratio);
     const end = Math.min(merged.length, Math.floor((i + 1) * ratio));
     let sum = 0;
@@ -191,7 +202,53 @@ function encodePcmToWav(chunks: Float32Array[], sourceSampleRate: number): Blob 
       count++;
     }
     const sample = count > 0 ? sum / count : merged[start] ?? 0;
-    const clamped = Math.max(-1, Math.min(1, sample));
+    raw16[i] = sample;
+    const abs = Math.abs(sample);
+    if (abs > peak) peak = abs;
+    sumSq += sample * sample;
+  }
+
+  const rms = Math.sqrt(sumSq / rawLen);
+  if (peak < 0.035 || rms < 0.008) {
+    return { blob: null, rms, peak };
+  }
+
+  // Trim dead silence before first and after last active frame (keep 250ms padding)
+  const frameWin = 320; // 20ms at 16kHz
+  const trimThresh = Math.max(0.018, speechThreshold * 0.65);
+  let firstActive = 0;
+  let lastActive = rawLen - 1;
+  let foundActive = false;
+
+  for (let i = 0; i < rawLen; i += frameWin) {
+    const end = Math.min(rawLen, i + frameWin);
+    let fSum = 0;
+    for (let j = i; j < end; j++) fSum += raw16[j] * raw16[j];
+    const fRms = Math.sqrt(fSum / Math.max(1, end - i));
+    if (fRms >= trimThresh) {
+      if (!foundActive) {
+        firstActive = i;
+        foundActive = true;
+      }
+      lastActive = end - 1;
+    }
+  }
+
+  if (!foundActive) {
+    return { blob: null, rms, peak };
+  }
+
+  const pad = Math.round(targetRate * 0.25);
+  const trimStart = Math.max(0, firstActive - pad);
+  const trimEnd = Math.min(rawLen, lastActive + pad);
+  const finalLen = trimEnd - trimStart;
+  if (finalLen < targetRate * 0.25) {
+    return { blob: null, rms, peak };
+  }
+
+  const downsampled = new Int16Array(finalLen);
+  for (let i = 0; i < finalLen; i++) {
+    const clamped = Math.max(-1, Math.min(1, raw16[trimStart + i]));
     downsampled[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
   }
 
@@ -205,13 +262,13 @@ function encodePcmToWav(chunks: Float32Array[], sourceSampleRate: number): Blob 
   view.setUint32(4, 36 + downsampled.length * 2, true);
   writeStr(8, "WAVE");
   writeStr(12, "fmt ");
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // linear PCM
-  view.setUint16(22, 1, true); // mono
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, targetRate, true);
-  view.setUint32(28, targetRate * 2, true); // byte rate
-  view.setUint16(32, 2, true); // block align
-  view.setUint16(34, 16, true); // bits per sample
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeStr(36, "data");
   view.setUint32(40, downsampled.length * 2, true);
 
@@ -219,29 +276,31 @@ function encodePcmToWav(chunks: Float32Array[], sourceSampleRate: number): Blob 
   for (let i = 0; i < downsampled.length; i++, pos += 2) {
     view.setInt16(pos, downsampled[i], true);
   }
-  return new Blob([buffer], { type: "audio/wav" });
+  return { blob: new Blob([buffer], { type: "audio/wav" }), rms, peak };
 }
 
 /**
- * Reliable Voice Ordering Mic Button:
- * Captures real microphone audio as universal 16 kHz mono PCM WAV via Web Audio API
- * (with live audio level bars) and transcribes via `/api/voice/transcribe`
- * (Gemini 3.5 Transcribe -> Gemini Transcribe 1 -> Gemini 3.5 Flash Lite / Whisper).
- * Zero Chromium `SpeechRecognition` "network" errors and zero WebM header corruption!
+ * Reliable Voice Ordering Mic Button with Voice Activity Detection (VAD):
+ * 1. Click mic -> calibrates ambient room noise (350 ms).
+ * 2. Waits for real human speech (never sends silence -> zero hallucinations, zero wasted 429s).
+ * 3. Once the user starts talking and stops, waits 3 FULL SECONDS of silence,
+ *    then trims silence and transcribes to `/api/voice/transcribe`.
+ * 4. Drops the recognized text INTO THE CHAT INPUT BOX ONLY (never auto-sends),
+ *    so the user can review, edit, delete, or press Send.
  */
 export function VoiceMicButton({
   onTranscript,
-  onSubmitVoice,
   disabled,
 }: {
   onTranscript: (text: string, isFinal: boolean) => void;
-  onSubmitVoice?: (text: string) => void;
   disabled?: boolean;
 }) {
   const [supported, setSupported] = useState(false);
   const [phase, setPhase] = useState<"idle" | "recording" | "transcribing">("idle");
   const [lang, setLang] = useState<(typeof VOICE_LANGS)[number]["code"]>("en-IN");
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [speechState, setSpeechState] = useState<"calibrating" | "waiting" | "speaking" | "countdown">("calibrating");
+  const [silenceCountdown, setSilenceCountdown] = useState<number>(3);
   const [level, setLevel] = useState(0.15);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -252,6 +311,17 @@ export function VoiceMicButton({
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+
+  // VAD refs
+  const startedAtRef = useRef(0);
+  const noiseSamplesRef = useRef<number[]>([]);
+  const noiseFloorRef = useRef(0.006);
+  const speechThresholdRef = useRef(0.028);
+  const consecutiveLoudRef = useRef(0);
+  const activeFramesRef = useRef(0);
+  const speechDetectedRef = useRef(false);
+  const silenceSinceRef = useRef<number | null>(null);
+  const finishingRef = useRef(false);
 
   useEffect(() => {
     setSupported(
@@ -306,51 +376,77 @@ export function VoiceMicButton({
         ok: boolean;
         transcript?: string;
         message?: string;
+        skippedSilence?: boolean;
       };
       if (!json.ok) {
         setErrorMsg(json.message ?? "Could not transcribe audio. Please try again.");
         return;
       }
       const text = (json.transcript ?? "").trim();
-      if (!text) {
-        setErrorMsg("Didn't catch any words. Try speaking a bit closer to the mic.");
+      if (!text || json.skippedSilence) {
+        setErrorMsg("No clear speech detected. Speak closer to the mic and try again.");
         return;
       }
+      // Put recognized words into the chat box ONLY — never auto-send!
       onTranscript(text, true);
-      if (onSubmitVoice) onSubmitVoice(text);
     } catch {
       setErrorMsg("Upload failed while transcribing. Check your connection and retry.");
     } finally {
       setPhase("idle");
+      finishingRef.current = false;
     }
   };
 
   const finishRecording = (cancel: boolean) => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+
     const captured = pcmChunksRef.current;
     const rate = sampleRateRef.current;
+    const heardSpeech = speechDetectedRef.current && activeFramesRef.current >= 2;
+    const thresh = speechThresholdRef.current;
     pcmChunksRef.current = [];
     cleanupHardware();
 
     if (cancel) {
+      finishingRef.current = false;
       setPhase("idle");
       return;
     }
 
-    const totalSamples = captured.reduce((s, c) => s + c.length, 0);
-    if (totalSamples < rate * 0.25) {
-      setErrorMsg("Recording was too short. Hold and speak your order clearly.");
+    if (!heardSpeech) {
+      finishingRef.current = false;
+      setErrorMsg("No speech detected — I didn't send anything to Genie.");
       setPhase("idle");
       return;
     }
 
-    const wavBlob = encodePcmToWav(captured, rate);
-    void uploadForTranscription(wavBlob);
+    const encoded = encodePcmToWav(captured, rate, thresh);
+    if (!encoded.blob) {
+      finishingRef.current = false;
+      setErrorMsg("Only quiet background noise was detected — try speaking a bit closer to the mic.");
+      setPhase("idle");
+      return;
+    }
+
+    void uploadForTranscription(encoded.blob);
   };
 
   const startRecording = async () => {
     setErrorMsg(null);
+    finishingRef.current = false;
     pcmChunksRef.current = [];
+    noiseSamplesRef.current = [];
+    noiseFloorRef.current = 0.006;
+    speechThresholdRef.current = 0.028;
+    consecutiveLoudRef.current = 0;
+    activeFramesRef.current = 0;
+    speechDetectedRef.current = false;
+    silenceSinceRef.current = null;
+    startedAtRef.current = Date.now();
     setElapsedSec(0);
+    setSpeechState("calibrating");
+    setSilenceCountdown(3);
     stopSpeaking();
 
     try {
@@ -372,17 +468,69 @@ export function VoiceMicButton({
       const processor = ctx.createScriptProcessor(4096, 1, 1);
 
       processor.onaudioprocess = (event) => {
+        if (finishingRef.current) return;
         const input = event.inputBuffer.getChannelData(0);
-        // Copy samples so browser audio ring-buffer reuse doesn't overwrite them
         pcmChunksRef.current.push(new Float32Array(input));
+
         let sumSq = 0;
         for (let i = 0; i < input.length; i += 4) sumSq += input[i] * input[i];
         const rms = Math.sqrt(sumSq / (input.length / 4));
         setLevel(Math.max(0.15, Math.min(1, rms * 6)));
+
+        const now = Date.now();
+        const elapsedMs = now - startedAtRef.current;
+
+        // 1. Calibrate ambient room noise floor during the first 350ms
+        if (elapsedMs < CALIBRATION_MS) {
+          noiseSamplesRef.current.push(rms);
+          return;
+        }
+        if (noiseSamplesRef.current.length > 0) {
+          const avg =
+            noiseSamplesRef.current.reduce((s, v) => s + v, 0) /
+            noiseSamplesRef.current.length;
+          noiseFloorRef.current = Math.max(0.002, Math.min(0.04, avg));
+          speechThresholdRef.current = Math.max(0.028, noiseFloorRef.current * 3.2);
+          noiseSamplesRef.current = [];
+          setSpeechState("waiting");
+        }
+
+        // 2. Voice Activity Detection (ignore single clicks/pops)
+        if (rms >= speechThresholdRef.current) {
+          consecutiveLoudRef.current += 1;
+          if (consecutiveLoudRef.current >= 2) {
+            speechDetectedRef.current = true;
+            activeFramesRef.current += 1;
+            silenceSinceRef.current = null;
+            setSpeechState("speaking");
+            setSilenceCountdown(3);
+          }
+        } else {
+          consecutiveLoudRef.current = 0;
+          if (speechDetectedRef.current) {
+            // 3. Start 3-second silence timer once user stops speaking
+            if (silenceSinceRef.current === null) {
+              silenceSinceRef.current = now;
+              setSpeechState("countdown");
+              setSilenceCountdown(3);
+            } else {
+              const silentMs = now - silenceSinceRef.current;
+              const remSec = Math.max(0, Math.ceil((SILENCE_AUTO_STOP_MS - silentMs) / 1000));
+              setSilenceCountdown(remSec);
+              if (silentMs >= SILENCE_AUTO_STOP_MS) {
+                finishRecording(false);
+                return;
+              }
+            }
+          } else if (elapsedMs >= NO_SPEECH_TIMEOUT_MS) {
+            // 4. Stop cleanly without hitting Gemini if user never spoke
+            finishRecording(false);
+            return;
+          }
+        }
       };
 
       source.connect(processor);
-      // Connect to destination with zero-gain output so Chrome fires onaudioprocess silently
       const silentGain = ctx.createGain();
       silentGain.gain.value = 0;
       processor.connect(silentGain);
@@ -448,7 +596,7 @@ export function VoiceMicButton({
           ) : phase === "transcribing" ? (
             <div className="flex items-center gap-2.5 py-1 text-xs font-semibold text-spice">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Understanding your voice order with Genie AI…
+              Transcribing your exact words into the chat box…
             </div>
           ) : (
             <>
@@ -463,7 +611,13 @@ export function VoiceMicButton({
                       />
                     ))}
                   </span>
-                  Recording… 0:{String(elapsedSec).padStart(2, "0")}
+                  {speechState === "calibrating"
+                    ? "Calibrating mic…"
+                    : speechState === "waiting"
+                      ? `Listening… (${elapsedSec}s)`
+                      : speechState === "speaking"
+                        ? `Speaking detected… (${elapsedSec}s)`
+                        : `Pasting in ${silenceCountdown}s…`}
                 </div>
                 <div className="flex items-center gap-1">
                   {VOICE_LANGS.map((l) => (
@@ -484,7 +638,9 @@ export function VoiceMicButton({
                 </div>
               </div>
               <p className="text-xs text-ink-muted">
-                Speak clearly — e.g. &ldquo;Order something spicy under 300 rupees, no peanuts&rdquo;.
+                {speechState === "countdown"
+                  ? "Silence detected — waiting 3 seconds, then placing the text in the chat box for you to review or send."
+                  : "Speak your order clearly. After you stop, I'll wait 3 seconds and place the words in the chat box (without sending automatically)."}
               </p>
               <div className="flex items-center justify-end gap-2">
                 <button
@@ -497,10 +653,11 @@ export function VoiceMicButton({
                 <button
                   type="button"
                   onClick={() => stopRecording(false)}
-                  className="inline-flex items-center gap-1 rounded-full bg-spice px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-spice-dark"
+                  disabled={speechState === "calibrating" || speechState === "waiting"}
+                  className="inline-flex items-center gap-1 rounded-full bg-spice px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-spice-dark disabled:opacity-40"
                 >
                   <Square className="h-3 w-3 fill-white" />
-                  Stop &amp; Send
+                  Stop &amp; Put in Box
                 </button>
               </div>
             </>

@@ -9,13 +9,77 @@ export const maxDuration = 30;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 
 function cleanSpokenTranscript(raw: string): string {
-  return raw
+  const cleaned = raw
     .replace(/^["'`]+|["'`]+$/g, "")
     .replace(/\s+/g, " ")
     .replace(/\brupees?\s+(\d+)/gi, "₹$1")
     .replace(/(\d+)\s+rupees?\b/gi, "₹$1")
     .replace(/\brs\.?\s*(\d+)/gi, "₹$1")
     .trim();
+
+  // Filter out phantom markers returned by STT models on quiet clips
+  if (
+    /^(?:\[?\s*(?:silence|silent|no\s+speech|none|empty|inaudible|background\s+noise|music|applause|blank_audio)\s*\]?|\.{1,3}|-+)$/i.test(
+      cleaned
+    )
+  ) {
+    return "";
+  }
+  return cleaned;
+}
+
+/**
+ * Inspects a 16-bit PCM WAV buffer's amplitude to reject silent or near-silent
+ * clips BEFORE calling Gemini STT — prevents hallucinations and saves API quota.
+ */
+function analyzePcmWavSilence(buf: Buffer): {
+  isWav: boolean;
+  rms: number;
+  peak: number;
+  durationSec: number;
+} {
+  if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
+    return { isWav: false, rms: 1, peak: 1, durationSec: 1 };
+  }
+  const channels = buf.readUInt16LE(22) || 1;
+  const sampleRate = buf.readUInt32LE(24) || 16000;
+  const bitsPerSample = buf.readUInt16LE(34) || 16;
+  if (bitsPerSample !== 16) {
+    return { isWav: true, rms: 1, peak: 1, durationSec: 1 };
+  }
+
+  // Locate the "data" subchunk safely
+  let offset = 12;
+  let dataStart = 44;
+  let dataSize = buf.length - 44;
+  while (offset + 8 <= buf.length) {
+    const chunkId = buf.toString("ascii", offset, offset + 4);
+    const chunkLen = buf.readUInt32LE(offset + 4);
+    if (chunkId === "data") {
+      dataStart = offset + 8;
+      dataSize = Math.min(chunkLen, buf.length - dataStart);
+      break;
+    }
+    offset += 8 + chunkLen;
+  }
+
+  const totalSamples = Math.floor(dataSize / 2);
+  if (totalSamples <= 0) {
+    return { isWav: true, rms: 0, peak: 0, durationSec: 0 };
+  }
+
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < totalSamples; i++) {
+    const sample = buf.readInt16LE(dataStart + i * 2) / 32768;
+    const abs = Math.abs(sample);
+    if (abs > peak) peak = abs;
+    sumSq += sample * sample;
+  }
+
+  const rms = Math.sqrt(sumSq / totalSamples);
+  const durationSec = totalSamples / (sampleRate * channels);
+  return { isWav: true, rms, peak, durationSec };
 }
 
 /**
@@ -70,18 +134,33 @@ export async function POST(req: Request) {
       mimeType = "audio/webm";
     }
 
-    const errors: string[] = [];
+    // Backend silence gate: never invoke Gemini on empty/quiet clips (prevents hallucinations & 429s)
+    if (mimeType === "audio/wav") {
+      const stats = analyzePcmWavSilence(audioBuf);
+      if (stats.isWav && (stats.durationSec < 0.25 || stats.peak < 0.035 || stats.rms < 0.008)) {
+        return NextResponse.json({
+          ok: true,
+          transcript: "",
+          skippedSilence: true,
+          latencyMs: Date.now() - startedAt,
+        });
+      }
+    }
 
-    // 1. Gemini native multimodal STT (high accuracy for Indian English & Hinglish)
+    const errors: string[] = [];
+    let sawRateLimit = false;
+
+    // 1. Gemini native multimodal STT — ZERO example dishes/sentences in prompt to prevent hallucination!
     const geminiKey = getGeminiApiKey();
     if (geminiKey) {
       const base64Audio = audioBuf.toString("base64");
       const prompt =
         langHint === "hi-IN"
-          ? "Transcribe this food-delivery voice order accurately in Hinglish (Latin script) or English. Recognize Indian dishes (dosa, biryani, paneer, prawn curry, idli, jain), spice terms (teekha, kam spicy), and rupee budgets. Return ONLY the exact spoken words — no quotes, labels, or commentary. If silent, return empty string."
-          : "Transcribe this food-delivery voice order accurately into plain English (preserve Indian dish names and Hinglish words if spoken). Return ONLY the exact spoken words — no quotes, labels, or commentary. If silent, return empty string.";
+          ? "Transcribe strictly verbatim ONLY the human speech clearly audible in this audio (English or Hinglish in Latin script). If the audio is silent, faint, background noise, or unclear, return an empty string. Never invent, guess, or add words."
+          : "Transcribe strictly verbatim ONLY the human speech clearly audible in this audio. If the audio is silent, faint, background noise, or unclear, return an empty string. Never invent, guess, or add words.";
 
-      for (const model of ["gemini-3.5-transcribe", "gemini-transcribe-1", "gemini-3.5-flash-lite"]) {
+      // Try dedicated fast STT model first, then fallbacks.
+      for (const model of ["gemini-transcribe-1", "gemini-3.5-transcribe", "gemini-3.5-flash-lite"]) {
         try {
           const res = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -101,6 +180,9 @@ export async function POST(req: Request) {
                     ],
                   },
                 ],
+                generationConfig: {
+                  temperature: 0,
+                },
               }),
             }
           );
@@ -127,7 +209,8 @@ export async function POST(req: Request) {
               latencyMs: Date.now() - startedAt,
             });
           } else {
-            const errTxt = (await res.text().catch(() => "")).slice(0, 180);
+            if (res.status === 429) sawRateLimit = true;
+            const errTxt = (await res.text().catch(() => "")).slice(0, 140);
             errors.push(`${model}: HTTP ${res.status} ${errTxt}`);
           }
         } catch (modelErr) {
@@ -193,13 +276,19 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         ok: false,
-        code: geminiKey ? "STT_PROVIDER_ERROR" : "NO_STT_KEY_CONFIGURED",
-        message: geminiKey
-          ? `Transcription failed (${detail}). Please try speaking again or type your order.`
-          : "No voice API key is configured on this server. Set GEMINI_API_KEY in .env.local or Vercel environment variables.",
+        code: !geminiKey
+          ? "NO_STT_KEY_CONFIGURED"
+          : sawRateLimit
+            ? "RATE_LIMITED"
+            : "STT_PROVIDER_ERROR",
+        message: !geminiKey
+          ? "No voice API key is configured on this server. Set GEMINI_API_KEY in .env.local or Vercel environment variables."
+          : sawRateLimit
+            ? "Voice service is temporarily rate-limited (HTTP 429). Wait a few seconds and try again, or type your order."
+            : `Voice transcription failed (${detail}). Please try speaking again or type your order.`,
         details: errors,
       },
-      { status: 503 }
+      { status: sawRateLimit ? 429 : 503 }
     );
   } catch (err) {
     return NextResponse.json(

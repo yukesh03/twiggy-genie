@@ -115,6 +115,7 @@ export function GenieWorkspace({
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [demoLoadingEmail, setDemoLoadingEmail] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const lastSpokenIdRef = useRef<string | null>(null);
 
   const showToast = useCallback((kind: "ok" | "err", text: string) => {
@@ -859,13 +860,17 @@ export function GenieWorkspace({
             <VoiceMicButton
               disabled={isStreaming}
               onTranscript={(text) => {
+                // Draft-only: drop recognized words into the chat input box so the
+                // user can verify, edit, delete, or send manually.
                 setInput(text);
-              }}
-              onSubmitVoice={(finalText) => {
-                handleSendText(finalText);
+                setTimeout(() => {
+                  inputRef.current?.focus();
+                  inputRef.current?.setSelectionRange(text.length, text.length);
+                }, 0);
               }}
             />
             <input
+              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask Genie for a dish…"
