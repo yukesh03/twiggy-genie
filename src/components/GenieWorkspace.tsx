@@ -46,7 +46,16 @@ import { MarkdownText } from "./MarkdownText";
 import { DishCard } from "./DishCard";
 import { PreviewReceipt } from "./PreviewReceipt";
 import { LiveOrderTracker } from "./LiveOrderTracker";
-import { VoiceMicButton, VoiceOutputToggle, enqueueSpeech } from "./VoiceControls";
+import {
+  GENIE_INVALID_SCRIPT,
+  INVALID_AUDIO_PATH,
+  VoiceMicButton,
+  VoiceOutputToggle,
+  enqueueSpeech,
+  preloadStaticAudio,
+  subscribeSpeechProgress,
+  type SpeechProgressState,
+} from "./VoiceControls";
 import { ProfileModal } from "./ProfileModal";
 import { LocationModal } from "./LocationModal";
 
@@ -117,6 +126,13 @@ export function GenieWorkspace({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const lastSpokenIdRef = useRef<string | null>(null);
+  const syncedToolCallIdsRef = useRef<Set<string>>(new Set());
+  const lastSentTextRef = useRef<string>("");
+  const [speechState, setSpeechState] = useState<SpeechProgressState>({
+    isSpeaking: false,
+    messageId: null,
+    progress: 0,
+  });
 
   const showToast = useCallback((kind: "ok" | "err", text: string) => {
     setToast({ kind, text });
@@ -168,7 +184,101 @@ export function GenieWorkspace({
     if (user) void refreshCart();
   }, [user, refreshSuggestions, refreshCart]);
 
-  // Refresh cart whenever a streamed assistant turn completes & narrate queued results cleanly
+  // Preload instant studio WAVs & subscribe to playback progress for L→R text animation
+  useEffect(() => {
+    preloadStaticAudio();
+    return subscribeSpeechProgress(setSpeechState);
+  }, []);
+
+  // Instant Live Cart / Preview sync DIRECTLY from streamed tool outputs (no wait for turn end!)
+  useEffect(() => {
+    if (!user || messages.length === 0) return;
+    const processed = syncedToolCallIdsRef.current;
+
+    for (const message of messages) {
+      if (message.role !== "assistant") continue;
+      for (const part of message.parts) {
+        if (!part.type.startsWith("tool-")) continue;
+        const tPart = part as {
+          type: string;
+          toolCallId?: string;
+          output?: Record<string, unknown>;
+        };
+        const out = tPart.output;
+        if (!out || typeof out !== "object" || !out.ok) continue;
+        const key = tPart.toolCallId;
+        if (!key || processed.has(key)) continue;
+
+        const toolName = tPart.type.replace(/^tool-/, "");
+        if (
+          (toolName === "add_to_cart" ||
+            toolName === "update_cart_item" ||
+            toolName === "clear_cart" ||
+            toolName === "view_cart" ||
+            toolName === "get_cart") &&
+          out.cart &&
+          typeof out.cart === "object"
+        ) {
+          processed.add(key);
+          setCart(out.cart as CartView);
+          if (
+            toolName === "add_to_cart" ||
+            toolName === "update_cart_item" ||
+            toolName === "clear_cart"
+          ) {
+            setActivePreview(null);
+          }
+        } else if (toolName === "preview_order" && out.confirmation_id) {
+          processed.add(key);
+          setActivePreview(out as unknown as PreviewOrderResult);
+        } else if (toolName === "place_order" && out.order) {
+          processed.add(key);
+          setActivePreview(null);
+          setCart((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  restaurant: null,
+                  items: [],
+                  itemCount: 0,
+                  pricing: {
+                    ...prev.pricing,
+                    subtotal: 0,
+                    deliveryFee: 0,
+                    taxes: 0,
+                    total: 0,
+                  },
+                  etaMinutes: null,
+                  activeConfirmationId: null,
+                }
+              : prev
+          );
+        }
+      }
+    }
+  }, [messages, user]);
+
+  // Trigger instant preloaded audio for off-topic scope-guard replies (<40ms start!)
+  useEffect(() => {
+    if (!voiceOut || !user || messages.length === 0) return;
+    const last = messages[messages.length - 1];
+    if (last.role !== "assistant" || last.id === lastSpokenIdRef.current) return;
+    const text = last.parts
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .join(" ")
+      .trim();
+    if (!text) return;
+    if (text.startsWith("Invalid request for Genie")) {
+      lastSpokenIdRef.current = last.id;
+      enqueueSpeech(GENIE_INVALID_SCRIPT, {
+        staticUrl: INVALID_AUDIO_PATH,
+        messageId: last.id,
+      });
+    }
+  }, [messages, voiceOut, user]);
+
+  // Reconcile cart once a turn completes & narrate dishes/previews via FIFO queue
   useEffect(() => {
     if (status === "ready" && user) {
       void refreshCart();
@@ -238,7 +348,14 @@ export function GenieWorkspace({
             }
           }
 
-          if (spoken) enqueueSpeech(spoken);
+          if (spoken) {
+            enqueueSpeech(spoken, {
+              staticUrl: text.startsWith("Invalid request for Genie")
+                ? INVALID_AUDIO_PATH
+                : undefined,
+              messageId: last.id,
+            });
+          }
         }
       }
     }
@@ -276,6 +393,8 @@ export function GenieWorkspace({
   const handleSendText = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || isStreaming) return;
+    lastSentTextRef.current = trimmed;
+    clearError();
     setInput("");
     void sendMessage({ text: trimmed });
   };
@@ -564,8 +683,11 @@ export function GenieWorkspace({
               <button
                 type="button"
                 onClick={() => {
+                  syncedToolCallIdsRef.current.clear();
+                  lastSpokenIdRef.current = null;
                   setMessages([]);
                   setActivePreview(null);
+                  clearError();
                 }}
                 title="Start new conversation"
                 className="inline-flex items-center gap-1 rounded-full border border-border bg-white px-3 py-1.5 text-xs font-medium text-ink-muted hover:text-ink"
@@ -679,7 +801,15 @@ export function GenieWorkspace({
                               key={idx}
                               className="rounded-2xl border border-border bg-white px-4 py-3"
                             >
-                              <MarkdownText content={part.text} />
+                              <MarkdownText
+                                content={part.text}
+                                speakingProgress={
+                                  speechState.isSpeaking &&
+                                  speechState.messageId === message.id
+                                    ? speechState.progress
+                                    : null
+                                }
+                              />
                             </div>
                           );
                         }
@@ -869,23 +999,36 @@ export function GenieWorkspace({
           </div>
         </div>
 
-        {/* Chat Stream Error Banner (never fail silently!) */}
+        {/* Chat Stream Error Banner (friendly message + one-click retry) */}
         {error && (
           <div className="mx-auto mb-2 max-w-3xl px-4">
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-spice/30 bg-spice-soft px-3.5 py-2.5 text-xs text-spice">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-spice/30 bg-spice-soft px-3.5 py-2.5 text-xs text-spice">
               <div className="flex items-center gap-2 min-w-0">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 <span className="truncate font-medium">
-                  Chat error: {error.message || "Could not reach Genie assistant."}
+                  {!error.message || /^an error occurred\.?$/i.test(error.message.trim())
+                    ? "Genie hit a temporary hiccup — please retry your message."
+                    : error.message}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => clearError()}
-                className="shrink-0 font-semibold underline"
-              >
-                Dismiss
-              </button>
+              <div className="flex shrink-0 items-center gap-2.5">
+                {lastSentTextRef.current && (
+                  <button
+                    type="button"
+                    onClick={() => handleSendText(lastSentTextRef.current)}
+                    className="font-bold underline"
+                  >
+                    Retry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => clearError()}
+                  className="font-semibold opacity-80 hover:opacity-100"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           </div>
         )}

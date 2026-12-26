@@ -3,11 +3,58 @@
 import React from "react";
 import { ShieldAlert } from "lucide-react";
 
+interface RevealCursor {
+  index: number;
+  total: number;
+  progress: number;
+}
+
+function wrapWords(text: string, cursor: RevealCursor | null): React.ReactNode {
+  if (!cursor || cursor.total <= 0) return text;
+  const parts = text.split(/(\s+)/);
+  return parts.map((chunk, i) => {
+    if (!chunk) return null;
+    if (/^\s+$/.test(chunk)) return chunk;
+    const wordPos = cursor.index / cursor.total;
+    const activeWindow = Math.max(0.06, 2.2 / cursor.total);
+    cursor.index += 1;
+    const isActive =
+      cursor.progress > 0 &&
+      wordPos <= cursor.progress + 0.01 &&
+      wordPos >= cursor.progress - activeWindow;
+    const isSpoken = wordPos <= cursor.progress + 0.01;
+    return (
+      <span
+        key={i}
+        className={
+          isActive
+            ? "speech-word speech-word-active"
+            : isSpoken
+              ? "speech-word speech-word-spoken"
+              : "speech-word speech-word-upcoming"
+        }
+      >
+        {chunk}
+      </span>
+    );
+  });
+}
+
+function countWords(raw: string): number {
+  const cleaned = raw.replace(/[*_`>#]/g, " ");
+  const tokens = cleaned.trim().split(/\s+/).filter(Boolean);
+  return tokens.length;
+}
+
 /**
  * Lightweight, XSS-safe markdown renderer for Genie chat replies.
- * Handles bold, italic, inline code, bullet lists, and safety callout blockquotes.
+ * Handles bold, italic, inline code, bullet lists, safety callout blockquotes,
+ * and optional synchronized left-to-right reveal during Genie voice playback.
  */
-function renderInline(text: string): React.ReactNode[] {
+function renderInline(
+  text: string,
+  cursor: RevealCursor | null
+): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
   let lastIndex = 0;
@@ -16,13 +63,17 @@ function renderInline(text: string): React.ReactNode[] {
 
   while ((match = regex.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index));
+      parts.push(
+        <React.Fragment key={`t-${key++}`}>
+          {wrapWords(text.slice(lastIndex, match.index), cursor)}
+        </React.Fragment>
+      );
     }
     const token = match[0];
     if (token.startsWith("**") && token.endsWith("**")) {
       parts.push(
         <strong key={key++} className="font-semibold text-ink">
-          {token.slice(2, -2)}
+          {wrapWords(token.slice(2, -2), cursor)}
         </strong>
       );
     } else if (token.startsWith("`") && token.endsWith("`")) {
@@ -31,25 +82,48 @@ function renderInline(text: string): React.ReactNode[] {
           key={key++}
           className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[12px] text-ink"
         >
-          {token.slice(1, -1)}
+          {wrapWords(token.slice(1, -1), cursor)}
         </code>
       );
     } else if (token.startsWith("*") && token.endsWith("*")) {
       parts.push(
         <em key={key++} className="italic text-ink-muted">
-          {token.slice(1, -1)}
+          {wrapWords(token.slice(1, -1), cursor)}
         </em>
       );
     }
     lastIndex = match.index + token.length;
   }
   if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
+    parts.push(
+      <React.Fragment key={`tail-${key++}`}>
+        {wrapWords(text.slice(lastIndex), cursor)}
+      </React.Fragment>
+    );
   }
   return parts;
 }
 
-export function MarkdownText({ content }: { content: string }) {
+export function MarkdownText({
+  content,
+  speakingProgress,
+}: {
+  content: string;
+  speakingProgress?: number | null;
+}) {
+  const animating =
+    typeof speakingProgress === "number" &&
+    speakingProgress >= 0 &&
+    speakingProgress < 0.99;
+
+  const cursor: RevealCursor | null = animating
+    ? {
+        index: 0,
+        total: Math.max(1, countWords(content)),
+        progress: speakingProgress,
+      }
+    : null;
+
   const lines = content.split("\n");
   const blocks: React.ReactNode[] = [];
   let bullets: string[] = [];
@@ -61,7 +135,7 @@ export function MarkdownText({ content }: { content: string }) {
         {bullets.map((item, i) => (
           <li key={i} className="flex items-start gap-2 text-[14.5px] leading-relaxed">
             <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-spice" />
-            <span>{renderInline(item)}</span>
+            <span>{renderInline(item, cursor)}</span>
           </li>
         ))}
       </ul>
@@ -88,14 +162,14 @@ export function MarkdownText({ content }: { content: string }) {
           className="my-2.5 flex items-start gap-2 rounded-xl border border-saffron/30 bg-saffron-soft px-3 py-2 text-[13px] leading-relaxed text-ink"
         >
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-saffron" aria-hidden="true" />
-          <div>{renderInline(inner)}</div>
+          <div>{renderInline(inner, cursor)}</div>
         </div>
       );
       return;
     }
     blocks.push(
       <p key={`p-${idx}`} className="text-[14.5px] leading-relaxed text-ink">
-        {renderInline(line)}
+        {renderInline(line, cursor)}
       </p>
     );
   });

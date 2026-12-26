@@ -107,7 +107,7 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
           await emitText(
             hinglish
               ? "Yeh response Genie ke liye valid nahi hai — main sirf Twiggy par khana, menus aur orders mein madad kar sakta hoon. Aaj kya khana chahenge?"
-              : "That request isn't related to Twiggy Genie — I'm only here to help you explore menus, check safety rules, and order food. What would you like to have today?"
+              : "Invalid request for Genie — I'm only here to help you explore menus, check safety rules, and order food on Twiggy. What would you like to have today?"
           );
           return;
         }

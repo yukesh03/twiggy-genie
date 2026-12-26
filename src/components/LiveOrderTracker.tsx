@@ -3,12 +3,16 @@
 import { useEffect, useState } from "react";
 import {
   Bike,
+  Check,
   CheckCircle2,
   ChefHat,
   Clock,
   FastForward,
   Home,
+  Navigation,
   Receipt,
+  Sparkles,
+  Store,
   XCircle,
 } from "lucide-react";
 import type { OrderStatus, OrderView } from "@/lib/types";
@@ -18,14 +22,74 @@ import { cn, formatRelativeTime } from "@/lib/utils";
 const STAGES: Array<{
   key: OrderStatus;
   label: string;
+  headline: string;
+  subtitle: string;
+  chipLabel: string;
   icon: typeof Receipt;
 }> = [
-  { key: "PLACED", label: "Placed", icon: Receipt },
-  { key: "ACCEPTED", label: "Accepted", icon: CheckCircle2 },
-  { key: "PREPARING", label: "Preparing", icon: ChefHat },
-  { key: "OUT_FOR_DELIVERY", label: "On the way", icon: Bike },
-  { key: "DELIVERED", label: "Delivered", icon: Home },
+  {
+    key: "PLACED",
+    label: "Placed",
+    headline: "Order received",
+    subtitle: "Waiting for the restaurant to confirm your ticket",
+    chipLabel: "Sent to kitchen",
+    icon: Receipt,
+  },
+  {
+    key: "ACCEPTED",
+    label: "Accepted",
+    headline: "Order accepted!",
+    subtitle: "Assigning the nearest delivery partner for pickup",
+    chipLabel: "Partner assigning",
+    icon: CheckCircle2,
+  },
+  {
+    key: "PREPARING",
+    label: "Preparing",
+    headline: "Chef is cooking fresh",
+    subtitle: "Your meal is on the flame — carefully packed to stay hot",
+    chipLabel: "Cooking now",
+    icon: ChefHat,
+  },
+  {
+    key: "OUT_FOR_DELIVERY",
+    label: "On the way",
+    headline: "Zooming to your door",
+    subtitle: "Delivery partner picked up your order and is en route",
+    chipLabel: "Live GPS route",
+    icon: Bike,
+  },
+  {
+    key: "DELIVERED",
+    label: "Delivered",
+    headline: "Delivered! Enjoy your meal",
+    subtitle: "Freshly dropped at your doorstep. Bon appétit!",
+    chipLabel: "Arrived",
+    icon: Home,
+  },
 ];
+
+// Cubic Bezier route path spanning the wide map: Restaurant (46, 68) -> Door (554, 40)
+const P0 = { x: 46, y: 68 };
+const P1 = { x: 196, y: 12 };
+const P2 = { x: 392, y: 98 };
+const P3 = { x: 554, y: 40 };
+const ROUTE_PATH = `M ${P0.x} ${P0.y} C ${P1.x} ${P1.y}, ${P2.x} ${P2.y}, ${P3.x} ${P3.y}`;
+
+function cubicPoint(t: number): { x: number; y: number } {
+  const u = 1 - t;
+  const x =
+    u * u * u * P0.x +
+    3 * u * u * t * P1.x +
+    3 * u * t * t * P2.x +
+    t * t * t * P3.x;
+  const y =
+    u * u * u * P0.y +
+    3 * u * u * t * P1.y +
+    3 * u * t * t * P2.y +
+    t * t * t * P3.y;
+  return { x, y };
+}
 
 export function LiveOrderTracker({
   orderId,
@@ -121,181 +185,453 @@ export function LiveOrderTracker({
 
   if (!order) {
     return (
-      <div className="my-2 rounded-2xl border border-border bg-white p-4 text-xs text-ink-muted">
-        Connecting to live tracker for <code className="font-mono">{orderId}</code>...
+      <div className="my-2 flex items-center gap-2 rounded-2xl border border-border bg-white p-4 text-xs text-ink-muted">
+        <span className="h-2 w-2 rounded-full bg-spice animate-ping" />
+        Connecting to live tracker for <code className="font-mono text-ink">{orderId}</code>…
       </div>
     );
   }
 
   const cancelled = order.status === "CANCELLED";
   const delivered = order.status === "DELIVERED";
-  const stageIdx = STAGES.findIndex((s) => s.key === order.status);
-
-  // Rider X coordinate along mini SVG route
-  const riderPct =
-    order.status === "OUT_FOR_DELIVERY"
-      ? 68
-      : order.status === "DELIVERED"
-        ? 92
+  const stageIdx = Math.max(0, STAGES.findIndex((s) => s.key === order.status));
+  const activeStage = STAGES[stageIdx] ?? STAGES[0];
+  const progressRatio = cancelled
+    ? 0
+    : delivered
+      ? 1
+      : order.status === "OUT_FOR_DELIVERY"
+        ? 0.72
         : order.status === "PREPARING"
-          ? 34
-          : 12;
+          ? 0.36
+          : order.status === "ACCEPTED"
+            ? 0.16
+            : 0.05;
+
+  // Park scooter cleanly right next to the destination pin once delivered so both icons stay visible
+  const rider = cubicPoint(delivered ? 0.91 : progressRatio);
+  const totalQty = order.items.reduce((s, i) => s + i.quantity, 0);
+
+  const heroClass = cancelled
+    ? "bg-danger-soft text-ink border-b border-danger/20"
+    : delivered
+      ? "bg-[linear-gradient(120deg,#0c5a32_0%,#127241_58%,#199153_100%)] text-white"
+      : order.status === "PREPARING"
+        ? "bg-[linear-gradient(120deg,#072c8f_0%,#0959ec_65%,#1c78ff_100%)] text-white"
+        : "bg-[linear-gradient(120deg,#062a86_0%,#0959ec_58%,#2279ff_100%)] text-white";
+
+  const stepBarPct = cancelled ? 0 : (stageIdx / (STAGES.length - 1)) * 100;
 
   return (
-    <div className="order-tracker my-3 overflow-hidden rounded-2xl border border-border bg-white">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-canvas/60 px-4 py-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs font-semibold text-ink">
-              {order.id}
-            </span>
-            <span
+    <div className="order-tracker my-3 overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
+      {/* Swiggy/Zomato-style Hero Status Banner */}
+      <div className={cn("relative overflow-hidden px-4 py-3.5 sm:px-5", heroClass)}>
+        {!cancelled && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-8 -top-8 h-32 w-32 rounded-full bg-white/10 blur-xl"
+          />
+        )}
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wide",
+                  cancelled
+                    ? "bg-white text-danger border border-danger/25"
+                    : delivered
+                      ? "bg-lime-pop text-ink"
+                      : "bg-white/15 text-white backdrop-blur-sm"
+                )}
+              >
+                {!cancelled && !delivered && (
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      streamConnected ? "bg-lime-pop animate-pulse" : "bg-white/70"
+                    )}
+                  />
+                )}
+                {activeStage.chipLabel}
+              </span>
+              <span
+                className={cn(
+                  "font-mono text-[11px] font-semibold",
+                  cancelled ? "text-ink-muted" : "text-white/80"
+                )}
+              >
+                {order.id}
+              </span>
+            </div>
+
+            <h3
               className={cn(
-                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold",
-                cancelled
-                  ? "bg-danger-soft text-danger"
-                  : delivered
-                    ? "bg-cardamom-soft text-cardamom"
-                    : "bg-saffron-soft text-saffron"
+                "mt-1.5 flex items-center gap-2 font-display text-lg font-extrabold tracking-tight sm:text-xl",
+                cancelled ? "text-danger" : "text-white"
               )}
             >
-              {!cancelled && !delivered && streamConnected && (
-                <span className="h-1.5 w-1.5 rounded-full bg-saffron animate-pulse" />
+              {cancelled ? (
+                <>
+                  <XCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  Order cancelled
+                </>
+              ) : (
+                <>
+                  {delivered && (
+                    <Sparkles className="h-5 w-5 shrink-0 text-lime-pop tracker-badge-pop" aria-hidden="true" />
+                  )}
+                  {activeStage.headline}
+                </>
               )}
-              {order.status.replaceAll("_", " ")}
-            </span>
+            </h3>
+            <p
+              className={cn(
+                "mt-0.5 text-xs",
+                cancelled ? "text-ink-muted" : "text-white/85"
+              )}
+            >
+              {cancelled
+                ? `${order.restaurantName} · ₹${order.total} · Cancelled`
+                : activeStage.subtitle}
+            </p>
           </div>
-          <p className="mt-0.5 text-xs text-ink-muted">
-            {order.restaurantName} · ₹{order.total} · {order.items.reduce((s, i) => s + i.quantity, 0)} {order.items.length === 1 && order.items[0].quantity === 1 ? "item" : "items"}
-          </p>
-        </div>
 
-        <div className="text-right">
-          {delivered ? (
-            <span className="text-xs font-semibold text-cardamom">Arrived</span>
-          ) : cancelled ? (
-            <span className="text-xs font-semibold text-spice">Cancelled</span>
-          ) : (
-            <div className="inline-flex items-center gap-1 font-mono text-sm font-bold text-ink tabular-nums">
-              <Clock className="h-3.5 w-3.5 text-spice" aria-hidden="true" />
-              {order.remainingEtaMinutes} min
-            </div>
-          )}
-          <div className="text-[10.5px] text-ink-muted">
-            {streamConnected ? "Live SSE stream" : formatRelativeTime(order.updatedAt)}
+          {/* Floating Swiggy/Zomato ETA Pill */}
+          <div
+            className={cn(
+              "shrink-0 rounded-2xl px-3.5 py-2 text-center shadow-sm",
+              cancelled
+                ? "bg-white border border-danger/20 text-danger"
+                : delivered
+                  ? "bg-white text-cardamom tracker-badge-pop"
+                  : "bg-white text-ink"
+            )}
+          >
+            {delivered ? (
+              <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                On time
+              </div>
+            ) : cancelled ? (
+              <div className="text-xs font-bold">Refunded</div>
+            ) : (
+              <>
+                <div className="flex items-center justify-center gap-1 font-display text-lg font-extrabold leading-none tabular-nums">
+                  <Clock className="h-3.5 w-3.5 text-spice" aria-hidden="true" />
+                  {order.remainingEtaMinutes}
+                  <span className="text-xs font-bold text-ink-muted">min</span>
+                </div>
+                <div className="mt-1 text-[9.5px] font-bold uppercase tracking-wider text-cardamom">
+                  {streamConnected ? "Live ETA" : "Estimated"}
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
 
-      <div className="order-lines">
-        {order.items.map(item => (
+      {/* Animated Swiggy/Zomato-style City Map & Gliding Scooter */}
+      {!cancelled && !compact && (
+        <div className="relative border-b border-border bg-[#f1f6ff] px-3 pt-3 pb-2.5 sm:px-4">
+          <div className="relative overflow-hidden rounded-xl border border-[#d6e4fb] bg-[#f7faff]">
+            {/* Map status chip */}
+            <div className="absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-white/95 px-2.5 py-1 text-[10.5px] font-bold text-ink shadow-xs backdrop-blur-sm">
+              {order.status === "PREPARING" ? (
+                <>
+                  <ChefHat className="h-3 w-3 text-saffron" aria-hidden="true" />
+                  Freshly preparing at kitchen
+                </>
+              ) : order.status === "OUT_FOR_DELIVERY" ? (
+                <>
+                  <Navigation className="h-3 w-3 text-spice" aria-hidden="true" />
+                  Partner en route · {order.distanceKm} km
+                </>
+              ) : delivered ? (
+                <>
+                  <Check className="h-3 w-3 text-cardamom" aria-hidden="true" />
+                  Handed over safely
+                </>
+              ) : (
+                <>
+                  <Store className="h-3 w-3 text-spice" aria-hidden="true" />
+                  {order.restaurantName}
+                </>
+              )}
+            </div>
+
+            <svg
+              viewBox="0 0 600 108"
+              preserveAspectRatio="xMidYMid slice"
+              className="block h-28 w-full sm:h-32"
+              role="img"
+              aria-label={`Live route progress ${order.progressPercent}%`}
+            >
+              {/* Seamless full-width stylized city blocks & park patches */}
+              <rect width="600" height="108" fill="#f3f7ff" />
+              <path
+                d="M-10 34 L610 22 M-10 78 L610 86 M110 0 L92 108 M235 0 L254 108 M370 0 L356 108 M492 0 L512 108"
+                stroke="#e0eaf9"
+                strokeWidth="7"
+              />
+              <rect x="130" y="38" width="66" height="28" rx="6" fill="#e4f4e4" />
+              <rect x="278" y="14" width="60" height="22" rx="6" fill="#e8f6e8" />
+              <rect x="176" y="74" width="64" height="22" rx="6" fill="#e8f0fc" />
+              <rect x="404" y="64" width="66" height="28" rx="6" fill="#e4f4e4" />
+              <rect x="524" y="66" width="52" height="26" rx="6" fill="#e8f0fc" />
+
+              {/* Remaining dashed road */}
+              <path
+                d={ROUTE_PATH}
+                fill="none"
+                stroke="#b7cbe8"
+                strokeWidth="4"
+                strokeDasharray="6 5"
+                strokeLinecap="round"
+                className={!delivered ? "tracker-dash-flow" : undefined}
+              />
+
+              {/* Active travelled route */}
+              <path
+                d={ROUTE_PATH}
+                fill="none"
+                stroke={delivered ? "#127241" : "#0959ec"}
+                strokeWidth="4.5"
+                strokeLinecap="round"
+                pathLength="100"
+                strokeDasharray="100"
+                strokeDashoffset={100 - Math.round(progressRatio * 100)}
+                style={{ transition: "stroke-dashoffset 0.85s cubic-bezier(0.22, 1, 0.36, 1)" }}
+              />
+
+              {/* Restaurant pin (left) */}
+              <g transform={`translate(${P0.x}, ${P0.y})`}>
+                {order.status === "PREPARING" && (
+                  <>
+                    <path
+                      d="M -4 -14 Q -6 -19 -3 -22"
+                      fill="none"
+                      stroke="#945405"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      className="tracker-steam-1"
+                    />
+                    <path
+                      d="M 3 -14 Q 1 -19 4 -22"
+                      fill="none"
+                      stroke="#945405"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      className="tracker-steam-2"
+                    />
+                  </>
+                )}
+                <circle r="11" fill="#08193d" stroke="#ffffff" strokeWidth="2.5" />
+                <rect x="-4.5" y="-3.5" width="9" height="7" rx="1.5" fill="#baff32" />
+                <line x1="-5" y1="-3.5" x2="5" y2="-3.5" stroke="#ffffff" strokeWidth="1.5" />
+              </g>
+
+              {/* Pulsing destination home pin (right) */}
+              <g transform={`translate(${P3.x}, ${P3.y})`}>
+                {!delivered && (
+                  <circle r="11" fill="#127241" opacity="0.28" className="tracker-pin-ring" />
+                )}
+                <circle
+                  r="11"
+                  fill={delivered ? "#127241" : "#0959ec"}
+                  stroke="#ffffff"
+                  strokeWidth="2.5"
+                />
+                <path
+                  d="M -5 1 L 0 -4 L 5 1 M -3.2 0.8 V 4.8 H 3.2 V 0.8"
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </g>
+
+              {/* Animated Scooter Rider Badge */}
+              <g
+                style={{
+                  transform: `translate(${rider.x}px, ${rider.y}px)`,
+                  transition: "transform 0.85s cubic-bezier(0.22, 1, 0.36, 1)",
+                }}
+              >
+                <g className={order.status === "OUT_FOR_DELIVERY" ? "tracker-scooter-bob" : undefined}>
+                  {/* Speed streaks when actively riding */}
+                  {order.status === "OUT_FOR_DELIVERY" && (
+                    <>
+                      <line
+                        x1="-16"
+                        y1="-3"
+                        x2="-25"
+                        y2="-3"
+                        stroke="#0959ec"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        className="tracker-speed-1"
+                      />
+                      <line
+                        x1="-15"
+                        y1="3"
+                        x2="-22"
+                        y2="3"
+                        stroke="#127241"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        className="tracker-speed-2"
+                      />
+                      {/* Soft headlight beam */}
+                      <polygon points="10,-2 24,-8 24,8" fill="#baff32" opacity="0.32" />
+                    </>
+                  )}
+                  <circle
+                    r="13"
+                    fill="#baff32"
+                    stroke="#08193d"
+                    strokeWidth="2"
+                  />
+                  {/* Tiny stylized scooter silhouette */}
+                  <circle cx="-4.5" cy="4.2" r="2.2" fill="#08193d" />
+                  <circle cx="4.8" cy="4.2" r="2.2" fill="#08193d" />
+                  <path
+                    d="M -4.5 2 H 2 L 4 -3 H 6 M -3.5 -2 H 0.5 L 1.5 1.8"
+                    fill="none"
+                    stroke="#08193d"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <rect x="-6.5" y="-5.5" width="4.5" height="4.2" rx="1" fill="#0959ec" />
+                </g>
+              </g>
+            </svg>
+          </div>
+
+          <div className="mt-2 flex items-center justify-between px-1 text-[11px] font-semibold text-ink-muted tabular-nums">
+            <span className="truncate max-w-[42%] text-ink">{order.restaurantName}</span>
+            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-spice border border-border">
+              {order.distanceKm} km away
+            </span>
+            <span className="text-ink">Your door</span>
+          </div>
+        </div>
+      )}
+
+      {/* Connected Animated Stage Stepper */}
+      {!cancelled && (
+        <div className="px-4 py-4">
+          <div className="relative">
+            {/* Connecting track */}
+            <div className="absolute left-[10%] right-[10%] top-4 h-1 rounded-full bg-surface-subtle" />
+            <div
+              className={cn(
+                "absolute left-[10%] top-4 h-1 rounded-full transition-all duration-700",
+                delivered ? "bg-cardamom" : "bg-spice"
+              )}
+              style={{ width: `${Math.round(stepBarPct * 0.8)}%` }}
+            />
+
+            <div className="relative grid grid-cols-5 gap-1">
+              {STAGES.map((stage, idx) => {
+                const Icon = stage.icon;
+                const done = idx < stageIdx || delivered;
+                const current = idx === stageIdx && !delivered;
+                return (
+                  <div key={stage.key} className="flex flex-col items-center gap-1.5 text-center">
+                    <div className="relative">
+                      {current && (
+                        <span
+                          aria-hidden="true"
+                          className="tracker-pin-ring absolute inset-0 rounded-full bg-spice/35"
+                        />
+                      )}
+                      <div
+                        className={cn(
+                          "relative flex h-8 w-8 items-center justify-center rounded-full border-2 transition-all duration-300",
+                          current
+                            ? "border-spice bg-spice text-white shadow-sm scale-110"
+                            : done
+                              ? "border-cardamom bg-cardamom text-white"
+                              : "border-border bg-white text-ink-muted"
+                        )}
+                      >
+                        {done && idx < stageIdx ? (
+                          <Check className="h-4 w-4 stroke-[2.6]" aria-hidden="true" />
+                        ) : (
+                          <Icon className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </div>
+                    </div>
+                    <span
+                      className={cn(
+                        "text-[10.5px] leading-tight",
+                        current
+                          ? "font-bold text-spice"
+                          : done
+                            ? "font-semibold text-ink"
+                            : "text-ink-muted"
+                      )}
+                    >
+                      {stage.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Order items list */}
+      <div className="order-lines border-t border-border bg-canvas/35">
+        <p className="mb-1 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+          <span>
+            {order.restaurantName} · {totalQty} {totalQty === 1 ? "item" : "items"}
+          </span>
+          <span className="font-mono text-xs text-ink tabular-nums">₹{order.total}</span>
+        </p>
+        {order.items.map((item) => (
           <div key={item.dishId}>
             <FoodArt name={item.name} />
-            <span>{item.quantity} × {item.name}</span>
+            <span>
+              {item.quantity} × {item.name}
+            </span>
             <strong>₹{item.lineTotal}</strong>
           </div>
         ))}
       </div>
-      {/* Progress Stepper */}
-      {!cancelled && (
-        <div className="px-4 py-4">
-          <div className="grid grid-cols-5 gap-1">
-            {STAGES.map((stage, idx) => {
-              const Icon = stage.icon;
-              const done = idx <= stageIdx;
-              const current = idx === stageIdx;
-              return (
-                <div key={stage.key} className="flex flex-col items-center text-center gap-1.5">
-                  <div
-                    className={cn(
-                      "flex h-8 w-8 items-center justify-center rounded-full border transition-colors",
-                      current
-                        ? "border-spice bg-spice text-white"
-                        : done
-                          ? "border-cardamom bg-cardamom-soft text-cardamom"
-                          : "border-border bg-surface-subtle text-ink-muted"
-                    )}
-                  >
-                    <Icon className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <span
-                    className={cn(
-                      "text-[10.5px] leading-tight",
-                      done ? "font-semibold text-ink" : "text-ink-muted"
-                    )}
-                  >
-                    {stage.label}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Mini SVG route visualization */}
-          {!compact && (
-            <div className="mt-4 rounded-xl bg-surface-subtle/70 px-3 py-2">
-              <svg
-                viewBox="0 0 360 34"
-                className="h-8 w-full"
-                role="img"
-                aria-label={`Delivery progress ${order.progressPercent}%`}
-              >
-                <line
-                  x1="28"
-                  y1="17"
-                  x2="332"
-                  y2="17"
-                  stroke="#cbd8ec"
-                  strokeWidth="3"
-                  strokeDasharray="6 5"
-                  strokeLinecap="round"
-                />
-                <line
-                  x1="28"
-                  y1="17"
-                  x2={28 + (304 * riderPct) / 100}
-                  y2="17"
-                  stroke="#125ff6"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                />
-                <circle cx="28" cy="17" r="6" fill="#08193d" />
-                <circle cx="332" cy="17" r="6" fill="#125ff6" />
-                <circle
-                  cx={28 + (304 * riderPct) / 100}
-                  cy="17"
-                  r="8"
-                  fill="#92e314"
-                  stroke="#ffffff"
-                  strokeWidth="2.5"
-                />
-              </svg>
-              <div className="flex justify-between text-[10.5px] text-ink-muted tabular-nums">
-                <span>{order.restaurantName}</span>
-                <span>{order.distanceKm} km</span>
-                <span>Your door</span>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Recent Event Timeline */}
       {!compact && order.events.length > 0 && (
-        <div className="border-t border-border px-4 py-3 space-y-1.5">
-          {order.events.slice(-4).reverse().map((ev) => (
-            <div key={ev.id} className="flex items-start justify-between gap-3 text-xs">
-              <span className="text-ink">{ev.message}</span>
-              <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
-                {new Date(ev.createdAt).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  second: "2-digit",
-                })}
-              </span>
-            </div>
-          ))}
+        <div className="space-y-2 border-t border-border px-4 py-3">
+          {order.events
+            .slice(-4)
+            .reverse()
+            .map((ev, i) => (
+              <div key={ev.id} className="flex items-start justify-between gap-3 text-xs">
+                <div className="flex items-start gap-2 min-w-0">
+                  <span
+                    className={cn(
+                      "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                      i === 0 ? (delivered ? "bg-cardamom" : "bg-spice") : "bg-border-strong"
+                    )}
+                  />
+                  <span className={i === 0 ? "font-semibold text-ink" : "text-ink-muted"}>
+                    {ev.message}
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
+                  {new Date(ev.createdAt).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                  })}
+                </span>
+              </div>
+            ))}
         </div>
       )}
 
@@ -305,18 +641,23 @@ export function LiveOrderTracker({
         </div>
       )}
 
-      {/* Demo Controls */}
+      {/* Simulator Controls */}
       {!delivered && !cancelled && (
-        <div className="flex items-center justify-between gap-2 border-t border-border bg-canvas/50 px-4 py-2.5">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleAdvance}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-3 py-1.5 text-xs font-semibold text-ink hover:border-border-strong disabled:opacity-50"
-          >
-            <FastForward className="h-3.5 w-3.5 text-cardamom" aria-hidden="true" />
-            Advance stage
-          </button>
+        <div className="flex items-center justify-between gap-2 border-t border-border bg-canvas/55 px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleAdvance}
+              className="inline-flex items-center gap-1.5 rounded-full bg-spice px-3.5 py-1.5 text-xs font-bold text-white hover:bg-spice-dark disabled:opacity-50"
+            >
+              <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+              Advance stage
+            </button>
+            <span className="hidden sm:inline text-[10.5px] text-ink-muted">
+              {streamConnected ? "Live SSE" : formatRelativeTime(order.updatedAt)}
+            </span>
+          </div>
           <button
             type="button"
             disabled={busy || !order.cancellable}
@@ -326,7 +667,7 @@ export function LiveOrderTracker({
                 ? "Cancel before kitchen preparation starts"
                 : "Cannot cancel after kitchen starts preparing"
             }
-            className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-spice hover:bg-spice-soft disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-3 py-1.5 text-xs font-semibold text-danger hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-45"
           >
             <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
             {order.cancellable ? "Cancel order" : "Locked"}

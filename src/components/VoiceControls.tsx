@@ -13,14 +13,25 @@ const VOICE_LANGS = [
 export const GENIE_WELCOME_SCRIPT =
   "Hey, welcome back! I'm Genie, your smart, safe food buddy. Ready to find something amazing for you!";
 
-const WELCOME_AUDIO_PATH = "/audio/genie-welcome.wav";
+export const GENIE_INVALID_SCRIPT =
+  "Invalid request for Genie — I'm only here to help you explore menus, check safety rules, and order food on Twiggy. What would you like to have today?";
+
+export const WELCOME_AUDIO_PATH = "/audio/genie-welcome.wav";
+export const INVALID_AUDIO_PATH = "/audio/genie-invalid.wav";
 
 // ---------------------------------------------------------------------------
 // Sequential FIFO Speech Queue (never cuts off the welcome mid-sentence!)
 // ---------------------------------------------------------------------------
+export interface SpeechProgressState {
+  isSpeaking: boolean;
+  messageId: string | null;
+  progress: number;
+}
+
 interface SpeechJob {
   text: string;
   staticUrl?: string;
+  messageId?: string;
 }
 
 const speechQueue: SpeechJob[] = [];
@@ -28,22 +39,51 @@ let isProcessingQueue = false;
 let currentAudio: HTMLAudioElement | null = null;
 let currentBlobUrl: string | null = null;
 let currentAbort: AbortController | null = null;
-let preloadedWelcomeBlobUrl: string | null = null;
-let speakingListener: ((isSpeaking: boolean) => void) | null = null;
+let currentRaf: number | null = null;
+let currentFallbackTimer: number | null = null;
+const preloadedStaticAudio = new Map<string, string>();
+const speechListeners = new Set<(state: SpeechProgressState) => void>();
+let currentSpeechState: SpeechProgressState = {
+  isSpeaking: false,
+  messageId: null,
+  progress: 0,
+};
 let queueGeneration = 0;
 
-function notifySpeaking(val: boolean) {
-  speakingListener?.(val);
+function emitSpeechState(next: SpeechProgressState) {
+  currentSpeechState = next;
+  for (const listener of speechListeners) listener(next);
 }
 
-async function preloadWelcomeAudio() {
-  if (typeof window === "undefined" || preloadedWelcomeBlobUrl) return;
+export function subscribeSpeechProgress(
+  cb: (state: SpeechProgressState) => void
+): () => void {
+  speechListeners.add(cb);
+  cb(currentSpeechState);
+  return () => {
+    speechListeners.delete(cb);
+  };
+}
+
+function clearProgressLoops() {
+  if (currentRaf !== null && typeof window !== "undefined") {
+    window.cancelAnimationFrame(currentRaf);
+    currentRaf = null;
+  }
+  if (currentFallbackTimer !== null && typeof window !== "undefined") {
+    window.clearInterval(currentFallbackTimer);
+    currentFallbackTimer = null;
+  }
+}
+
+async function preloadSingleAsset(url: string) {
+  if (typeof window === "undefined" || preloadedStaticAudio.has(url)) return;
   try {
-    const res = await fetch(WELCOME_AUDIO_PATH, { cache: "force-cache" });
+    const res = await fetch(url, { cache: "force-cache" });
     if (res.ok) {
       const blob = await res.blob();
-      if (!preloadedWelcomeBlobUrl) {
-        preloadedWelcomeBlobUrl = URL.createObjectURL(blob);
+      if (!preloadedStaticAudio.has(url)) {
+        preloadedStaticAudio.set(url, URL.createObjectURL(blob));
       }
     }
   } catch {
@@ -51,10 +91,16 @@ async function preloadWelcomeAudio() {
   }
 }
 
+export function preloadStaticAudio() {
+  void preloadSingleAsset(WELCOME_AUDIO_PATH);
+  void preloadSingleAsset(INVALID_AUDIO_PATH);
+}
+
 export function stopSpeaking() {
   queueGeneration += 1;
   speechQueue.length = 0;
   isProcessingQueue = false;
+  clearProgressLoops();
   if (currentAbort) {
     currentAbort.abort();
     currentAbort = null;
@@ -71,7 +117,7 @@ export function stopSpeaking() {
   if (typeof window !== "undefined" && "speechSynthesis" in window) {
     window.speechSynthesis.cancel();
   }
-  notifySpeaking(false);
+  emitSpeechState({ isSpeaking: false, messageId: null, progress: 0 });
 }
 
 function cleanSpeechText(raw: string): string {
@@ -109,7 +155,11 @@ const PREFERRED_FEMALE_PATTERNS: RegExp[] = [
 const MALE_VOICE_RE =
   /\b(male|david|mark|george|ravi|prabhat|rishi|daniel|alex|guy|ryan|andrew|brian|christopher|eric|roger|steffan|fred)\b/i;
 
-function playBrowserFallback(clean: string, gen: number): Promise<void> {
+function playBrowserFallback(
+  clean: string,
+  gen: number,
+  messageId?: string
+): Promise<void> {
   return new Promise((resolve) => {
     if (
       gen !== queueGeneration ||
@@ -119,6 +169,7 @@ function playBrowserFallback(clean: string, gen: number): Promise<void> {
       resolve();
       return;
     }
+    clearProgressLoops();
     const utter = new SpeechSynthesisUtterance(clean);
     const voices = window.speechSynthesis.getVoices();
     const en = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
@@ -139,30 +190,81 @@ function playBrowserFallback(clean: string, gen: number): Promise<void> {
     }
     utter.rate = 0.95;
     utter.pitch = 1.06;
-    utter.onend = () => resolve();
-    utter.onerror = () => resolve();
+
+    const estDurationMs = Math.max(1200, clean.length * 64);
+    const startTs = performance.now();
+    emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: 0 });
+    currentFallbackTimer = window.setInterval(() => {
+      if (gen !== queueGeneration) {
+        clearProgressLoops();
+        return;
+      }
+      const p = Math.min(0.98, (performance.now() - startTs) / estDurationMs);
+      emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: p });
+    }, 55);
+
+    const finish = () => {
+      clearProgressLoops();
+      emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: 1 });
+      resolve();
+    };
+    utter.onend = finish;
+    utter.onerror = finish;
     window.speechSynthesis.speak(utter);
   });
 }
 
-function playAudioUrl(url: string, gen: number): Promise<boolean> {
+function playAudioUrl(
+  url: string,
+  gen: number,
+  messageId?: string
+): Promise<boolean> {
   return new Promise((resolve) => {
     if (gen !== queueGeneration) {
       resolve(false);
       return;
     }
+    clearProgressLoops();
     const audio = new Audio(url);
     audio.preload = "auto";
     currentAudio = audio;
+
+    const tick = () => {
+      if (gen !== queueGeneration || currentAudio !== audio) return;
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+      const prog = dur > 0 ? Math.min(1, Math.max(0, audio.currentTime / dur)) : 0.02;
+      emitSpeechState({
+        isSpeaking: true,
+        messageId: messageId ?? null,
+        progress: prog,
+      });
+      if (!audio.paused && !audio.ended) {
+        currentRaf = window.requestAnimationFrame(tick);
+      }
+    };
+
+    audio.onplay = () => {
+      if (gen !== queueGeneration || currentAudio !== audio) return;
+      emitSpeechState({
+        isSpeaking: true,
+        messageId: messageId ?? null,
+        progress: 0.01,
+      });
+      currentRaf = window.requestAnimationFrame(tick);
+    };
     audio.onended = () => {
+      clearProgressLoops();
       if (currentAudio === audio) currentAudio = null;
+      emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: 1 });
       resolve(true);
     };
     audio.onerror = () => {
+      clearProgressLoops();
       if (currentAudio === audio) currentAudio = null;
       resolve(false);
     };
     audio.play().catch(() => {
+      clearProgressLoops();
       if (currentAudio === audio) currentAudio = null;
       resolve(false);
     });
@@ -172,10 +274,17 @@ function playAudioUrl(url: string, gen: number): Promise<boolean> {
 async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
   if (gen !== queueGeneration) return;
 
-  // 1. Instant playback path for pre-generated welcome audio (<50 ms start!)
+  // Signal immediately that this message is being prepared for simultaneous reveal
+  emitSpeechState({
+    isSpeaking: true,
+    messageId: job.messageId ?? null,
+    progress: 0,
+  });
+
+  // 1. Instant playback path for pre-generated studio WAVs (<40 ms start!)
   if (job.staticUrl) {
-    const src = preloadedWelcomeBlobUrl || job.staticUrl;
-    const ok = await playAudioUrl(src, gen);
+    const src = preloadedStaticAudio.get(job.staticUrl) || job.staticUrl;
+    const ok = await playAudioUrl(src, gen, job.messageId);
     if (ok || gen !== queueGeneration) return;
   }
 
@@ -195,7 +304,7 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
     });
     if (gen !== queueGeneration) return;
     if (!res.ok) {
-      await playBrowserFallback(clean, gen);
+      await playBrowserFallback(clean, gen, job.messageId);
       return;
     }
     const blob = await res.blob();
@@ -203,17 +312,17 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
 
     const url = URL.createObjectURL(blob);
     currentBlobUrl = url;
-    const played = await playAudioUrl(url, gen);
+    const played = await playAudioUrl(url, gen, job.messageId);
     if (currentBlobUrl === url) {
       URL.revokeObjectURL(url);
       currentBlobUrl = null;
     }
     if (!played && gen === queueGeneration) {
-      await playBrowserFallback(clean, gen);
+      await playBrowserFallback(clean, gen, job.messageId);
     }
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") return;
-    if (gen === queueGeneration) await playBrowserFallback(clean, gen);
+    if (gen === queueGeneration) await playBrowserFallback(clean, gen, job.messageId);
   } finally {
     if (currentAbort === ac) currentAbort = null;
   }
@@ -223,7 +332,7 @@ async function drainQueue() {
   if (isProcessingQueue) return;
   isProcessingQueue = true;
   const gen = queueGeneration;
-  notifySpeaking(true);
+  emitSpeechState({ isSpeaking: true, messageId: speechQueue[0]?.messageId ?? null, progress: 0 });
 
   try {
     while (speechQueue.length > 0 && gen === queueGeneration) {
@@ -232,8 +341,9 @@ async function drainQueue() {
     }
   } finally {
     if (gen === queueGeneration) {
+      clearProgressLoops();
       isProcessingQueue = false;
-      notifySpeaking(false);
+      emitSpeechState({ isSpeaking: false, messageId: null, progress: 0 });
     }
   }
 }
@@ -242,7 +352,10 @@ async function drainQueue() {
  * Adds a spoken reply to Genie's FIFO queue so ongoing welcome or narration
  * ALWAYS finishes cleanly without being interrupted mid-word.
  */
-export function enqueueSpeech(raw: string, opts?: { staticUrl?: string }) {
+export function enqueueSpeech(
+  raw: string,
+  opts?: { staticUrl?: string; messageId?: string }
+) {
   if (typeof window === "undefined") return;
   const cleaned = cleanSpeechText(raw);
   if (!cleaned && !opts?.staticUrl) return;
@@ -250,7 +363,11 @@ export function enqueueSpeech(raw: string, opts?: { staticUrl?: string }) {
   if (speechQueue.length >= 3) {
     speechQueue.splice(1, speechQueue.length - 1);
   }
-  speechQueue.push({ text: cleaned, staticUrl: opts?.staticUrl });
+  speechQueue.push({
+    text: cleaned,
+    staticUrl: opts?.staticUrl,
+    messageId: opts?.messageId,
+  });
   void drainQueue();
 }
 
@@ -259,9 +376,9 @@ export function speakText(raw: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal Animated Mic Button with VAD + 3-Second Countdown Ring + Draft-Only
+// Minimal Animated Mic Button with Silent Background VAD Auto-Stop (Draft-Only)
 // ---------------------------------------------------------------------------
-const SILENCE_AUTO_STOP_MS = 3000;
+const SILENCE_AUTO_STOP_MS = 2200;
 const NO_SPEECH_TIMEOUT_MS = 10000;
 const CALIBRATION_MS = 350;
 
@@ -371,8 +488,7 @@ export function VoiceMicButton({
   const [supported, setSupported] = useState(false);
   const [phase, setPhase] = useState<"idle" | "recording" | "transcribing">("idle");
   const [lang, setLang] = useState<(typeof VOICE_LANGS)[number]["code"]>("en-IN");
-  const [speechState, setSpeechState] = useState<"calibrating" | "waiting" | "speaking" | "countdown">("calibrating");
-  const [countdownMsLeft, setCountdownMsLeft] = useState(SILENCE_AUTO_STOP_MS);
+  const [speechState, setSpeechState] = useState<"calibrating" | "waiting" | "speaking">("calibrating");
   const [level, setLevel] = useState(0.15);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -508,7 +624,6 @@ export function VoiceMicButton({
     silenceSinceRef.current = null;
     startedAtRef.current = Date.now();
     setSpeechState("calibrating");
-    setCountdownMsLeft(SILENCE_AUTO_STOP_MS);
     stopSpeaking();
 
     try {
@@ -563,19 +678,14 @@ export function VoiceMicButton({
             activeFramesRef.current += 1;
             silenceSinceRef.current = null;
             setSpeechState("speaking");
-            setCountdownMsLeft(SILENCE_AUTO_STOP_MS);
           }
         } else {
           consecutiveLoudRef.current = 0;
           if (speechDetectedRef.current) {
             if (silenceSinceRef.current === null) {
               silenceSinceRef.current = now;
-              setSpeechState("countdown");
-              setCountdownMsLeft(SILENCE_AUTO_STOP_MS);
             } else {
               const silentMs = now - silenceSinceRef.current;
-              const rem = Math.max(0, SILENCE_AUTO_STOP_MS - silentMs);
-              setCountdownMsLeft(rem);
               if (silentMs >= SILENCE_AUTO_STOP_MS) {
                 finishRecording(false);
                 return;
@@ -617,12 +727,6 @@ export function VoiceMicButton({
     else if (phase === "idle") void startRecording();
   };
 
-  // Animated countdown SVG ring geometry (circumference = 2 * pi * 12 ≈ 75.4)
-  const ringCircumference = 75.4;
-  const ringOffset =
-    ringCircumference * (1 - Math.max(0, Math.min(1, countdownMsLeft / SILENCE_AUTO_STOP_MS)));
-  const countdownSec = Math.max(1, Math.ceil(countdownMsLeft / 1000));
-
   return (
     <div className="relative flex items-center">
       {(phase !== "idle" || errorMsg) && (
@@ -645,40 +749,12 @@ export function VoiceMicButton({
             </div>
           ) : (
             <div className="flex items-center gap-3 rounded-full border border-border bg-white/95 px-4 py-2.5 shadow-xl backdrop-blur-md">
-              {/* Visual animation indicator */}
+              {/* Visual animation indicator — calm green waveform while auto-stop runs silently */}
               {phase === "transcribing" ? (
                 <div className="flex items-center gap-1" aria-hidden="true">
                   <span className="h-2 w-2 rounded-full bg-spice animate-bounce [animation-delay:0ms]" />
                   <span className="h-2 w-2 rounded-full bg-spice animate-bounce [animation-delay:120ms]" />
                   <span className="h-2 w-2 rounded-full bg-spice animate-bounce [animation-delay:240ms]" />
-                </div>
-              ) : speechState === "countdown" ? (
-                <div className="relative flex h-7 w-7 items-center justify-center">
-                  <svg className="h-7 w-7 -rotate-90" viewBox="0 0 28 28" aria-hidden="true">
-                    <circle
-                      cx="14"
-                      cy="14"
-                      r="12"
-                      fill="none"
-                      stroke="#dce5f5"
-                      strokeWidth="2.5"
-                    />
-                    <circle
-                      cx="14"
-                      cy="14"
-                      r="12"
-                      fill="none"
-                      stroke="#0959ec"
-                      strokeWidth="2.5"
-                      strokeDasharray={ringCircumference}
-                      strokeDashoffset={ringOffset}
-                      strokeLinecap="round"
-                      className="transition-[stroke-dashoffset] duration-100"
-                    />
-                  </svg>
-                  <span className="absolute font-mono text-[11px] font-bold text-spice tabular-nums">
-                    {countdownSec}
-                  </span>
                 </div>
               ) : (
                 <div className="flex h-6 items-center gap-1" aria-hidden="true">
@@ -694,7 +770,7 @@ export function VoiceMicButton({
                       style={{
                         height:
                           speechState === "speaking"
-                            ? `${Math.max(6, Math.round(level * 22 * mult))}px`
+                            ? `${Math.max(7, Math.round(Math.max(0.32, level) * 22 * mult))}px`
                             : `${Math.round(6 + mult * 8)}px`,
                         animationDelay: `${idx * 110}ms`,
                       }}
@@ -703,7 +779,7 @@ export function VoiceMicButton({
                 </div>
               )}
 
-              {/* Minimal crisp status label */}
+              {/* Minimal crisp status label (no visible countdown pressure) */}
               <span
                 className={cn(
                   "whitespace-nowrap text-xs font-semibold",
@@ -714,9 +790,7 @@ export function VoiceMicButton({
                   ? "Transcribing…"
                   : speechState === "speaking"
                     ? "Speech detected"
-                    : speechState === "countdown"
-                      ? `Pasting in ${countdownSec}s…`
-                      : "Start speaking"}
+                    : "Start speaking"}
               </span>
 
               {/* Compact controls during recording */}
@@ -820,12 +894,12 @@ export function VoiceOutputToggle({
   const [speaking, setSpeaking] = useState(false);
 
   useEffect(() => {
-    speakingListener = setSpeaking;
-    // Pre-fetch the studio Aoede welcome WAV on mount so clicking Speaker plays in <50ms!
-    void preloadWelcomeAudio();
-    return () => {
-      if (speakingListener === setSpeaking) speakingListener = null;
-    };
+    const unsubscribe = subscribeSpeechProgress((state) => {
+      setSpeaking(state.isSpeaking);
+    });
+    // Pre-fetch studio Aoede welcome & invalid-request WAVs so playback starts in <40ms!
+    preloadStaticAudio();
+    return unsubscribe;
   }, []);
 
   const handleClick = () => {

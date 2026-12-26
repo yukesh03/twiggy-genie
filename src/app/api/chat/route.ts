@@ -32,6 +32,65 @@ function extractPlainText(msg: UIMessage | undefined): string {
     .trim();
 }
 
+function sanitizeUiMessages(messages: UIMessage[]): UIMessage[] {
+  const cleaned: UIMessage[] = [];
+  for (const msg of messages) {
+    const rawParts = Array.isArray(msg.parts) ? msg.parts : [];
+    const safeParts = rawParts.filter((part) => {
+      if (!part || typeof part !== "object") return false;
+      const p = part as {
+        type?: string;
+        state?: string;
+        toolCallId?: string;
+        input?: unknown;
+        output?: unknown;
+      };
+      if (typeof p.type !== "string") return false;
+      if (p.type === "text") return true;
+      if (p.type.startsWith("tool-")) {
+        // Drop incomplete/interrupted tool parts from failed prior turns so
+        // convertToModelMessages never throws on follow-up questions.
+        return (
+          Boolean(p.toolCallId) &&
+          p.input !== undefined &&
+          (p.state === "output-available" || p.state === "output-error")
+        );
+      }
+      return p.type === "step-start";
+    });
+    if (safeParts.length > 0 || msg.role === "user") {
+      cleaned.push({ ...msg, parts: safeParts });
+    }
+  }
+  return cleaned;
+}
+
+function buildTextOnlyMessages(messages: UIMessage[]): UIMessage[] {
+  return messages
+    .map((m) => {
+      const text = extractPlainText(m);
+      return {
+        ...m,
+        parts: text ? [{ type: "text" as const, text }] : [],
+      };
+    })
+    .filter((m) => m.parts.length > 0);
+}
+
+function formatReadableStreamError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  if (/503|unavailable|high demand|overloaded/i.test(raw)) {
+    return "Gemini is experiencing brief high demand. Please retry in a moment.";
+  }
+  if (/429|quota|rate limit|resource_exhausted/i.test(raw)) {
+    return "Gemini rate limit reached briefly. Please wait a few seconds and retry.";
+  }
+  if (/an error occurred/i.test(raw) || !raw.trim()) {
+    return "Temporary interruption while connecting to Genie. Please retry.";
+  }
+  return raw.slice(0, 220);
+}
+
 export async function POST(req: Request) {
   const user = await authenticateRequest(req);
   if (!user) {
@@ -169,7 +228,21 @@ export async function POST(req: Request) {
   ]);
 
   const instructions = buildGenieSystemPrompt({ user, preferences, weather });
-  const modelMessages = await convertToModelMessages(uiMessages);
+  const sanitizedMessages = sanitizeUiMessages(uiMessages);
+  let modelMessages;
+  try {
+    modelMessages = await convertToModelMessages(sanitizedMessages);
+  } catch {
+    modelMessages = await convertToModelMessages(buildTextOnlyMessages(uiMessages));
+  }
+
+  let bridgeClosed = false;
+  const closeBridgeOnce = async () => {
+    if (!bridgeClosed) {
+      bridgeClosed = true;
+      await bridge.close().catch(() => {});
+    }
+  };
 
   // In explicit `llm` eval mode, let provider errors surface loudly for honest metrics.
   // In interactive web chat (`auto`), if the upstream LLM fails (e.g. invalid API key,
@@ -188,6 +261,7 @@ export async function POST(req: Request) {
   }
 
   try {
+    let assistantSaved = false;
     const result = streamText({
       model: provider.model,
       system: instructions,
@@ -207,18 +281,20 @@ export async function POST(req: Request) {
               output: step.toolResults[idx]?.output ?? null,
             }))
           );
+          assistantSaved = true;
           await saveAssistant(text, [
             ...toolParts,
             ...(text ? [{ type: "text", text }] : []),
           ]);
         } finally {
-          await bridge.close();
+          await closeBridgeOnce();
         }
       },
     });
 
     const baseStream = toUIMessageStream({
       stream: result.stream,
+      onError: formatReadableStreamError,
       messageMetadata: () => ({
         mode: "llm",
         provider: provider.providerName,
@@ -249,21 +325,81 @@ export async function POST(req: Request) {
 
     const replayStream = new ReadableStream({
       async start(controller) {
-        if (!first.done) controller.enqueue(first.value);
+        let activeTextId: string | null = null;
+        let textEnded = true;
+        let hasToolOutput = false;
+        let sawRecoveredError = false;
+        let accumulatedText = "";
+
+        const emitRecoveryNote = async (reasonText: string) => {
+          sawRecoveredError = true;
+          if (activeTextId && !textEnded) {
+            controller.enqueue({ type: "text-end", id: activeTextId });
+            textEnded = true;
+          }
+          const note = hasToolOutput
+            ? `${accumulatedText ? "\n\n" : ""}*${reasonText} Your latest menu, cart, or preview updates above are already saved — send a quick follow-up to continue.*`
+            : reasonText;
+          const recId = createId("txt");
+          controller.enqueue({ type: "text-start", id: recId });
+          controller.enqueue({ type: "text-delta", id: recId, delta: note });
+          controller.enqueue({ type: "text-end", id: recId });
+          controller.enqueue({ type: "finish" });
+          if (!assistantSaved) {
+            assistantSaved = true;
+            await saveAssistant(accumulatedText + note, [
+              { type: "text", text: accumulatedText + note },
+            ]).catch(() => {});
+          }
+        };
+
+        const processChunk = async (chunk: unknown): Promise<boolean> => {
+          const c = chunk as { type?: string; id?: string; delta?: string; errorText?: string };
+          if (c?.type === "text-start") {
+            activeTextId = c.id ?? null;
+            textEnded = false;
+          } else if (c?.type === "text-delta" && typeof c.delta === "string") {
+            accumulatedText += c.delta;
+          } else if (c?.type === "text-end") {
+            textEnded = true;
+          } else if (c?.type === "tool-output-available") {
+            hasToolOutput = true;
+          } else if (c?.type === "error" && body.mode !== "llm") {
+            await emitRecoveryNote(formatReadableStreamError(c.errorText));
+            await reader.cancel().catch(() => {});
+            return true;
+          }
+          controller.enqueue(chunk);
+          return false;
+        };
+
         try {
+          if (!first.done) {
+            const stopped = await processChunk(first.value);
+            if (stopped) {
+              controller.close();
+              return;
+            }
+          }
           while (true) {
             const { value, done } = await reader.read();
             if (done) break;
-            controller.enqueue(value);
+            const stopped = await processChunk(value);
+            if (stopped) break;
           }
           controller.close();
         } catch (streamErr) {
-          controller.enqueue({
-            type: "error",
-            errorText:
-              streamErr instanceof Error ? streamErr.message : "LLM stream interrupted",
-          });
+          if (body.mode !== "llm" && !sawRecoveredError) {
+            await emitRecoveryNote(formatReadableStreamError(streamErr));
+          } else if (!sawRecoveredError) {
+            controller.enqueue({
+              type: "error",
+              errorText: formatReadableStreamError(streamErr),
+            });
+          }
           controller.close();
+        } finally {
+          await closeBridgeOnce();
         }
       },
     });
@@ -277,9 +413,9 @@ export async function POST(req: Request) {
       stream: replayStream,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "LLM provider failed";
+    const msg = formatReadableStreamError(err);
     if (body.mode === "llm") {
-      await bridge.close();
+      await closeBridgeOnce();
       return new Response(
         JSON.stringify({ ok: false, code: "LLM_ERROR", message: msg }),
         { status: 502, headers: { "Content-Type": "application/json" } }

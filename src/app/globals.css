@@ -1467,3 +1467,107 @@ main > div > section > div.rounded-2xl.bg-white {
     min-width: 0;
   }
 }
+
+/* Simultaneous left-to-right Genie speech text reveal */
+.speech-word {
+  transition: opacity 0.14s ease-out, color 0.16s ease-out;
+}
+.speech-word-spoken {
+  opacity: 1;
+}
+.speech-word-active {
+  opacity: 1;
+  color: var(--color-spice);
+}
+.speech-word-upcoming {
+  opacity: 0.28;
+}
+
+/* Swiggy/Zomato-style animated live order tracker */
+@keyframes tracker-dash {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+@keyframes tracker-bob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+@keyframes tracker-pin-pulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+@keyframes tracker-steam {
+  0% {
+    transform: translateY(2px);
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(-7px);
+    opacity: 0;
+  }
+}
+@keyframes tracker-speed-line {
+  0% {
+    transform: translateX(0);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(-14px);
+    opacity: 0;
+  }
+}
+@keyframes tracker-pop {
+  0% {
+    transform: scale(0.85);
+  }
+  65% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.tracker-dash-flow {
+  animation: tracker-dash 1.1s linear infinite;
+}
+.tracker-scooter-bob {
+  animation: tracker-bob 0.85s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.tracker-pin-ring {
+  animation: tracker-pin-pulse 1.9s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.tracker-steam-1 {
+  animation: tracker-steam 1.8s ease-out infinite;
+}
+.tracker-steam-2 {
+  animation: tracker-steam 1.8s ease-out 0.6s infinite;
+}
+.tracker-speed-1 {
+  animation: tracker-speed-line 0.7s ease-out infinite;
+}
+.tracker-speed-2 {
+  animation: tracker-speed-line 0.7s ease-out 0.25s infinite;
+}
+.tracker-badge-pop {
+  animation: tracker-pop 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
