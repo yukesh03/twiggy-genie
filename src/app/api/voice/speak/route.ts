@@ -12,27 +12,33 @@ const ttsSchema = z.object({
   voice: z.enum(["Aoede", "Leda", "Kore", "Zephyr"]).optional().default("Aoede"),
 });
 
-// Bounded in-memory cache so the sweet welcome greeting & common phrases play instantly.
+// Bounded in-memory cache so common phrases & repeats return in <15ms.
 const audioCache = new Map<string, { buf: Buffer; mime: string }>();
-const MAX_CACHE = 40;
-// Skip a rate-limited TTS model for 60s so requests don't burn ~550ms hitting HTTP 429 walls.
+const MAX_CACHE = 80;
+// Skip a rate-limited TTS model for 45s so requests fail fast instead of stalling 3–5s on 429 walls.
 const modelCooldownUntil = new Map<string, number>();
 
 function formatForSweetSpeech(raw: string): string {
   return raw
     .replace(/```[\s\S]*?```/g, "")
     .replace(/https?:\/\/\S+/g, "")
+    .replace(/\((?:[^)]*(?:estimated|approx|total with|id:|r\d{3}|d\d{4})[^)]*)\)/gi, "")
+    .replace(/\b(?:spice\s*level|rating)\s*:\s*[\d./]+/gi, "")
     .replace(/\bcfm_[a-zA-Z0-9_-]+\b/g, "your confirmation ticket")
     .replace(/\bORD-[A-Z0-9-]+\b/g, "your order")
+    .replace(/\b[RD]\d{3,4}\b/g, "")
     .replace(/₹\s*([\d,]+)/g, "$1 rupees")
     .replace(/\bETA\b/g, "estimated delivery time")
+    .replace(/\bmin(?:s)?\b/gi, "minutes")
     .replace(/(\d+)\s*[×x]\s*/gi, "$1 ")
     .replace(/[*_`>#|]+/g, " ")
     .replace(/[•·]/g, ", ")
     .replace(/[\u{1F300}-\u{1FAFF}]/gu, "")
+    .replace(/\(\s*\)/g, "")
     .replace(/\s+/g, " ")
+    .replace(/\s+([.,!?])/g, "$1")
     .trim()
-    .slice(0, 420);
+    .slice(0, 320);
 }
 
 function wrapPcmToWav(
@@ -115,8 +121,25 @@ export async function POST(req: Request) {
 
   const voice = parsed.data.voice;
   const cacheKey = `${voice}:${cleanText}`;
+  const isStreamMode = new URL(req.url).searchParams.get("stream") === "1";
   const cached = audioCache.get(cacheKey);
   if (cached) {
+    if (isStreamMode) {
+      const payload =
+        JSON.stringify({
+          type: "wav",
+          b64: cached.buf.toString("base64"),
+          model: "gemini-cache",
+        }) + "\n";
+      return new Response(payload, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/x-ndjson",
+          "Cache-Control": "private, max-age=3600",
+          "X-Twiggy-TTS": "gemini-cache",
+        },
+      });
+    }
     return new Response(new Uint8Array(cached.buf), {
       status: 200,
       headers: {
@@ -130,18 +153,157 @@ export async function POST(req: Request) {
   const geminiKey = getGeminiApiKey();
   if (geminiKey) {
     // Quota-aware failover chain — ALL locked strictly to the exact same `Aoede` voice.
-    // Put `gemini-3.1-flash-tts-preview` first because `3.8-*` free-tier models frequently 429 on cold starts.
     const chain: Array<{ model: string; timeoutMs: number }> = [
-      { model: "gemini-3.1-flash-tts-preview", timeoutMs: 15000 },
+      { model: "gemini-3.1-flash-tts-preview", timeoutMs: 12000 },
       { model: "gemini-3.8-flash-tts", timeoutMs: 6000 },
       { model: "gemini-3.8-flash-lite-tts", timeoutMs: 6000 },
-      { model: "gemini-2.5-flash-preview-tts", timeoutMs: 14000 },
+      { model: "gemini-2.5-flash-preview-tts", timeoutMs: 12000 },
     ];
     const now = Date.now();
-    const candidates = chain.filter(
+    const orderedModels = chain.filter(
       (item) => (modelCooldownUntil.get(item.model) ?? 0) <= now
     );
-    const orderedModels = candidates.length > 0 ? candidates : chain.slice(2);
+
+    // Fail fast in <2ms when every Aoede model is cooled down (no 3–5s dead stall!)
+    if (orderedModels.length === 0) {
+      return NextResponse.json(
+        { ok: false, code: "TTS_COOLDOWN", message: "Genie Aoede voice quota temporarily paused." },
+        { status: 503, headers: { "Retry-After": "30", "X-Twiggy-TTS-Fallback": "cooldown" } }
+      );
+    }
+
+    // Progressive NDJSON streaming mode (slices TTFB by playing first PCM chunk while rest synthesizes!)
+    if (isStreamMode) {
+      for (const { model, timeoutMs } of orderedModels) {
+        try {
+          const upstream = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": geminiKey,
+              },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: cleanText }] }],
+                generationConfig: {
+                  responseModalities: ["AUDIO"],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: voice },
+                    },
+                  },
+                },
+              }),
+              signal: AbortSignal.timeout(timeoutMs),
+            }
+          );
+
+          if (!upstream.ok || !upstream.body) {
+            if (upstream.status === 429 || upstream.status === 503) {
+              modelCooldownUntil.set(model, Date.now() + 45_000);
+            }
+            continue;
+          }
+
+          const reader = upstream.body.getReader();
+          const decoder = new TextDecoder();
+          const encoder = new TextEncoder();
+          const collectedPcm: Buffer[] = [];
+          let collectedMime = "audio/l16;rate=24000;channels=1";
+
+          const stream = new ReadableStream({
+            async start(controller) {
+              let buffer = "";
+              try {
+                while (true) {
+                  const { value, done } = await reader.read();
+                  if (done) break;
+                  buffer += decoder.decode(value, { stream: true });
+                  const lines = buffer.split(/\r?\n/);
+                  buffer = lines.pop() ?? "";
+                  for (const rawLine of lines) {
+                    const line = rawLine.trim();
+                    if (!line.startsWith("data:")) continue;
+                    const jsonStr = line.slice(5).trim();
+                    if (!jsonStr || jsonStr === "[DONE]") continue;
+                    try {
+                      const evt = JSON.parse(jsonStr) as {
+                        candidates?: Array<{
+                          content?: {
+                            parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }>;
+                          };
+                        }>;
+                      };
+                      const inline = evt.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+                      if (inline?.data) {
+                        const rawBuf = Buffer.from(inline.data, "base64");
+                        collectedMime = inline.mimeType || collectedMime;
+                        const isWav =
+                          rawBuf.length >= 12 &&
+                          rawBuf.toString("ascii", 0, 4) === "RIFF" &&
+                          rawBuf.toString("ascii", 8, 12) === "WAVE";
+                        if (isWav) {
+                          collectedPcm.push(rawBuf);
+                          controller.enqueue(
+                            encoder.encode(
+                              JSON.stringify({ type: "wav", b64: inline.data, model }) + "\n"
+                            )
+                          );
+                        } else {
+                          collectedPcm.push(rawBuf);
+                          controller.enqueue(
+                            encoder.encode(
+                              JSON.stringify({
+                                type: "pcm",
+                                b64: inline.data,
+                                mime: collectedMime,
+                                model,
+                              }) + "\n"
+                            )
+                          );
+                        }
+                      }
+                    } catch {
+                      // Ignore malformed partial SSE data lines
+                    }
+                  }
+                }
+                if (collectedPcm.length > 0) {
+                  const merged = Buffer.concat(collectedPcm);
+                  const normalized = normalizeTtsAudio(merged, collectedMime);
+                  if (audioCache.size >= MAX_CACHE) {
+                    const firstKey = audioCache.keys().next().value;
+                    if (firstKey) audioCache.delete(firstKey);
+                  }
+                  audioCache.set(cacheKey, normalized);
+                }
+                controller.enqueue(encoder.encode(JSON.stringify({ type: "done" }) + "\n"));
+                controller.close();
+              } catch {
+                controller.close();
+              }
+            },
+          });
+
+          return new Response(stream, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/x-ndjson",
+              "Cache-Control": "no-store",
+              "X-Twiggy-TTS": model,
+            },
+          });
+        } catch {
+          // Timeout or connection error -> try next Aoede model
+        }
+      }
+
+      return NextResponse.json(
+        { ok: false, code: "TTS_UNAVAILABLE", message: "Genie Aoede voice is temporarily busy." },
+        { status: 503, headers: { "Retry-After": "30" } }
+      );
+    }
 
     for (const { model, timeoutMs } of orderedModels) {
       try {

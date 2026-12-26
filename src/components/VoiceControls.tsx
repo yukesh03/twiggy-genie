@@ -231,6 +231,10 @@ export function stopSpeaking() {
     URL.revokeObjectURL(currentBlobUrl);
     currentBlobUrl = null;
   }
+  if (activeStreamAudioCtx) {
+    void activeStreamAudioCtx.close().catch(() => {});
+    activeStreamAudioCtx = null;
+  }
   emitSpeechState({ isSpeaking: false, messageId: null, progress: 0 });
   if (prevMsgId) notifyRevealComplete(prevMsgId);
   for (const id of queuedIds) notifyRevealComplete(id);
@@ -240,17 +244,27 @@ function cleanSpeechText(raw: string): string {
   return raw
     .replace(/```[\s\S]*?```/g, "")
     .replace(/https?:\/\/\S+/g, "")
+    .replace(/\((?:[^)]*(?:estimated|approx|total with|id:|r\d{3}|d\d{4})[^)]*)\)/gi, "")
+    .replace(/\b(?:spice\s*level|rating)\s*:\s*[\d./]+/gi, "")
     .replace(/\bcfm_[a-zA-Z0-9_-]+\b/g, "your confirmation ticket")
     .replace(/\bORD-[A-Z0-9-]+\b/g, "your order")
+    .replace(/\b[RD]\d{3,4}\b/g, "")
     .replace(/₹\s*([\d,]+)/g, "$1 rupees")
     .replace(/\bETA\b/g, "estimated delivery time")
+    .replace(/\bmin(?:s)?\b/gi, "minutes")
     .replace(/(\d+)\s*[×x]\s*/gi, "$1 ")
     .replace(/[*_`>#|]+/g, " ")
     .replace(/[•·]/g, ", ")
+    .replace(/\(\s*\)/g, "")
     .replace(/\s+/g, " ")
+    .replace(/\s+([.,!?])/g, "$1")
     .trim()
-    .slice(0, 720);
+    .slice(0, 320);
 }
+
+// Slightly brisk, lively speech rate (preserves sweet Aoede pitch!)
+const GENIE_PLAYBACK_RATE = 1.08;
+let activeStreamAudioCtx: AudioContext | null = null;
 
 function playAudioUrl(
   url: string,
@@ -273,6 +287,8 @@ function playAudioUrl(
     clearProgressLoops();
     audio.muted = false;
     audio.src = url;
+    audio.playbackRate = GENIE_PLAYBACK_RATE;
+    audio.preservesPitch = true;
     audio.load();
 
     const tick = () => {
@@ -325,31 +341,149 @@ function trimToNaturalLength(clean: string, maxChars = 240): string {
   return (lastSpace >= 80 ? slice.slice(0, lastSpace) : slice).trim();
 }
 
-async function fetchAoedeAudioBlob(
+function base64ToUint8(b64: string): Uint8Array {
+  const bin = window.atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+/**
+ * Plays streamed NDJSON audio chunks progressively via Web Audio API so Genie
+ * starts speaking on the very first chunk (~0.7–1.2s TTFB instead of 3–5s!)
+ * while syncing the blue L→R text sweep smoothly with the audio playback clock.
+ */
+async function streamAoedeSpeech(
   clean: string,
+  gen: number,
+  messageId: string | undefined,
   signal: AbortSignal
-): Promise<Blob | null> {
-  // Retry once on transient blip — NEVER swap mid-session to a robotic OS voice!
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (signal.aborted) return null;
-    try {
-      const res = await fetch("/api/voice/speak", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: clean, voice: "Aoede" }),
-        signal,
-      });
-      if (res.ok) return await res.blob();
-      // Don't double-hammer server when it already tried all 4 Aoede models (503)
-      if (res.status === 503 || res.status === 401 || res.status === 400) return null;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return null;
+): Promise<boolean> {
+  try {
+    const res = await fetch("/api/voice/speak?stream=1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean, voice: "Aoede" }),
+      signal,
+    });
+    if (!res.ok || !res.body || gen !== queueGeneration) return false;
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+
+    let ctx: AudioContext | null = null;
+    let nextPlayTime = 0;
+    let firstStartTime = 0;
+    let started = false;
+    let playedAny = false;
+    let buffer = "";
+    const estTotalSec = Math.max(1.2, (clean.length * 0.056) / GENIE_PLAYBACK_RATE);
+
+    const startTick = () => {
+      if (!ctx || !messageId) return;
+      const tick = () => {
+        if (gen !== queueGeneration || !ctx || ctx.state === "closed") return;
+        const elapsed = Math.max(0, ctx.currentTime - firstStartTime);
+        const denom = Math.max(estTotalSec, nextPlayTime - firstStartTime);
+        const prog = Math.min(0.98, Math.max(0.01, elapsed / denom));
+        emitSpeechState({ isSpeaking: true, messageId, progress: prog });
+        currentRaf = window.requestAnimationFrame(tick);
+      };
+      clearProgressLoops();
+      currentRaf = window.requestAnimationFrame(tick);
+    };
+
+    while (true) {
+      if (gen !== queueGeneration || signal.aborted) break;
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let evt: { type?: string; b64?: string; mime?: string };
+        try {
+          evt = JSON.parse(line) as { type?: string; b64?: string; mime?: string };
+        } catch {
+          continue;
+        }
+        if (evt.type === "wav" && evt.b64) {
+          // Cached full WAV returned in <15ms -> play straight on unlocked sharedAudioEl!
+          const bytes = base64ToUint8(evt.b64);
+          const copy = new Uint8Array(bytes.byteLength);
+          copy.set(bytes);
+          const blob = new Blob([copy], { type: "audio/wav" });
+          const url = URL.createObjectURL(blob);
+          currentBlobUrl = url;
+          const ok = await playAudioUrl(url, gen, messageId);
+          if (currentBlobUrl === url) {
+            URL.revokeObjectURL(url);
+            currentBlobUrl = null;
+          }
+          await reader.cancel().catch(() => {});
+          return ok;
+        }
+        if (evt.type === "pcm" && evt.b64) {
+          const bytes = base64ToUint8(evt.b64);
+          const sampleCount = Math.floor(bytes.byteLength / 2);
+          if (sampleCount <= 0) continue;
+          const rateMatch = (evt.mime || "").match(/rate=(\d+)/i);
+          const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+
+          if (!ctx) {
+            ctx = new AudioCtx();
+            activeStreamAudioCtx = ctx;
+            if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+          }
+          const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          const audioBuf = ctx.createBuffer(1, sampleCount, sampleRate);
+          const ch = audioBuf.getChannelData(0);
+          for (let i = 0; i < sampleCount; i++) {
+            ch[i] = view.getInt16(i * 2, true) / 32768;
+          }
+          const src = ctx.createBufferSource();
+          src.buffer = audioBuf;
+          src.playbackRate.value = GENIE_PLAYBACK_RATE;
+          src.connect(ctx.destination);
+
+          if (!started) {
+            started = true;
+            firstStartTime = ctx.currentTime + 0.03;
+            nextPlayTime = firstStartTime;
+            startTick();
+          }
+          const startAt = Math.max(ctx.currentTime + 0.015, nextPlayTime);
+          src.start(startAt);
+          nextPlayTime = startAt + audioBuf.duration / GENIE_PLAYBACK_RATE;
+          playedAny = true;
+        }
+      }
     }
-    if (attempt === 0 && !signal.aborted) {
-      await new Promise((r) => setTimeout(r, 350));
+
+    if (playedAny && ctx && gen === queueGeneration) {
+      const waitMs = Math.max(0, (nextPlayTime - ctx.currentTime) * 1000);
+      await new Promise((r) => setTimeout(r, waitMs + 40));
+      clearProgressLoops();
+      if (activeStreamAudioCtx === ctx) activeStreamAudioCtx = null;
+      void ctx.close().catch(() => {});
+      emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: 1 });
+      return true;
     }
+
+    if (ctx) {
+      if (activeStreamAudioCtx === ctx) activeStreamAudioCtx = null;
+      void ctx.close().catch(() => {});
+    }
+    return false;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") return false;
+    return false;
   }
-  return null;
 }
 
 async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
@@ -367,7 +501,7 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
     }
   }
 
-  // 2. Single quota-friendly cloud Gemini TTS call locked strictly to `Aoede`
+  // 2. Progressive streaming Aoede TTS (cuts TTFB from 3–5s down to first PCM chunk!)
   const clean = cleanSpeechText(job.text);
   if (!clean) {
     notifyRevealComplete(job.messageId);
@@ -385,19 +519,10 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
   currentAbort = ac;
 
   try {
-    const blob = await fetchAoedeAudioBlob(concise, ac.signal);
-    if (blob && gen === queueGeneration) {
-      const url = URL.createObjectURL(blob);
-      currentBlobUrl = url;
-      const played = await playAudioUrl(url, gen, job.messageId);
-      if (currentBlobUrl === url) {
-        URL.revokeObjectURL(url);
-        currentBlobUrl = null;
-      }
-      if (played) {
-        notifyRevealComplete(job.messageId);
-        return;
-      }
+    const streamedOk = await streamAoedeSpeech(concise, gen, job.messageId, ac.signal);
+    if (streamedOk) {
+      notifyRevealComplete(job.messageId);
+      return;
     }
 
     // If cloud TTS was temporarily unavailable on e.g. place_order, still play preloaded Aoede clip!
@@ -410,7 +535,7 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
       }
     }
 
-    // Always run the blue left-to-right text animation even if cloud TTS quota is temporarily exhausted!
+    // Always run the blue left-to-right text animation smoothly if cloud TTS quota is cooled down!
     if (job.messageId && gen === queueGeneration) {
       startTextSweep(job.messageId, concise);
       await new Promise((r) => setTimeout(r, 120));

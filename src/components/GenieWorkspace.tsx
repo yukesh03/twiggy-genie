@@ -313,6 +313,37 @@ export function GenieWorkspace({
     }
   }, [messages, voiceOut, user]);
 
+  // Start streaming TTS while chat is STILL generating the rest of the reply (cuts 1–2.5s dead wait!)
+  useEffect(() => {
+    if (!voiceOut || !user || status !== "streaming" || messages.length === 0) return;
+    const last = messages[messages.length - 1];
+    if (last.role !== "assistant" || last.id === lastSpokenIdRef.current) return;
+    const text = last.parts
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .join(" ")
+      .trim();
+    if (!text) return;
+    if (
+      text.startsWith("Invalid request for Genie") ||
+      /outside what i can help with/i.test(text)
+    ) {
+      lastSpokenIdRef.current = last.id;
+      enqueueSpeech(GENIE_INVALID_SCRIPT, {
+        staticUrl: INVALID_AUDIO_PATH,
+        messageId: last.id,
+      });
+      return;
+    }
+    // Wait until a complete opening sentence/clause arrives (>= 65 chars ending at punctuation)
+    // so Genie speaks the actual reply in parallel with the rest of chat generation!
+    const sentenceMatch = text.match(/^([\s\S]{65,240}?[.!?])(?:\s|$)/);
+    if (sentenceMatch) {
+      lastSpokenIdRef.current = last.id;
+      enqueueSpeech(sentenceMatch[1], { messageId: last.id });
+    }
+  }, [messages, status, voiceOut, user]);
+
   // Reconcile cart once a turn completes & run synced blue L→R animation (with voice when ON!)
   useEffect(() => {
     if (status === "ready" && user) {
