@@ -356,6 +356,34 @@ export function GenieWorkspace({
           const previewPart = [...toolParts]
             .reverse()
             .find((tp) => tp.type === "tool-preview_order" && tp.output?.ok);
+          const cartPart = [...toolParts]
+            .reverse()
+            .find((tp) => {
+              const name = tp.type.replace(/^tool-/, "");
+              return (
+                tp.output?.ok &&
+                (name === "add_to_cart" ||
+                  name === "update_cart_item" ||
+                  name === "view_cart" ||
+                  name === "get_cart") &&
+                tp.output.cart &&
+                typeof tp.output.cart === "object" &&
+                Array.isArray((tp.output.cart as CartView).items) &&
+                (tp.output.cart as CartView).items.length > 0
+              );
+            });
+          const dishesPart = [...toolParts]
+            .reverse()
+            .find((tp) => {
+              const name = tp.type.replace(/^tool-/, "");
+              return (
+                tp.output?.ok &&
+                ((name === "get_suggestions" && Array.isArray(tp.output.dishes)) ||
+                  (name === "search_dishes" && Array.isArray(tp.output.dishes)) ||
+                  (name === "get_menu" && Array.isArray(tp.output.dishes)) ||
+                  (name === "get_restaurant" && Array.isArray(tp.output.menu)))
+              );
+            });
 
           const text = last.parts
             .filter((p): p is { type: "text"; text: string } => p.type === "text")
@@ -369,41 +397,62 @@ export function GenieWorkspace({
             return;
           }
 
-          // Always speak the ACTUAL text shown below the dish cards / preview / order receipt
-          // so the left-to-right blue text highlight and Aoede voice announce word-for-word in sync!
           let spoken = text;
           let staticAudioUrl: string | undefined;
           let fallbackStaticUrl: string | undefined;
 
           if (placedPart?.output) {
             fallbackStaticUrl = ORDER_PLACED_AUDIO_PATH;
-            if (!spoken) {
-              const ord = placedPart.output.order as {
-                restaurantName?: string;
-                total?: number;
-                remainingEtaMinutes?: number;
-                items?: Array<{ name?: string; quantity?: number }>;
-              } | undefined;
-              const itemsStr = (ord?.items ?? [])
-                .slice(0, 2)
+            const ord = placedPart.output.order as {
+              restaurantName?: string;
+              total?: number;
+              remainingEtaMinutes?: number;
+              deliveryAddress?: string;
+              items?: Array<{ name?: string; quantity?: number }>;
+            } | undefined;
+            if (ord) {
+              const itemsStr = (ord.items ?? [])
                 .map((i) => `${i.quantity ?? 1} ${i.name ?? "dish"}`)
-                .join(" and ");
-              spoken = ord
-                ? `Order placed from ${ord.restaurantName ?? "the restaurant"}: ${itemsStr} for ${ord.total ?? 0} rupees, arriving in about ${ord.remainingEtaMinutes ?? 25} minutes.`
-                : GENIE_ORDER_PLACED_SCRIPT;
+                .join(", ");
+              spoken = `Items: ${itemsStr}. Total: ${ord.total ?? 0} rupees. Estimated delivery time: ${ord.remainingEtaMinutes ?? 25} minutes. Delivery address: ${ord.deliveryAddress ?? user.address}.`;
+            } else if (!spoken) {
+              spoken = GENIE_ORDER_PLACED_SCRIPT;
             }
-          } else if (previewPart?.output && !spoken) {
+          } else if (previewPart?.output) {
+            // Speak ONLY: items, total, estimated delivery time, delivery address
             const pr = previewPart.output as {
-              restaurant?: { name?: string };
               pricing?: { total?: number };
               eta?: { total_eta_minutes?: number };
+              delivery_address?: string;
               items?: Array<{ name?: string; quantity?: number }>;
             };
-            const itemStr = (pr.items ?? [])
-              .slice(0, 2)
+            const itemsStr = (pr.items ?? [])
               .map((i) => `${i.quantity ?? 1} ${i.name ?? "dish"}`)
-              .join(" and ");
-            spoken = `Here's your order preview from ${pr.restaurant?.name ?? "the restaurant"}: ${itemStr}, for ${pr.pricing?.total ?? 0} rupees total, arriving in about ${pr.eta?.total_eta_minutes ?? 25} minutes. Would you like me to place this order?`;
+              .join(", ");
+            spoken = `Items: ${itemsStr}. Total: ${pr.pricing?.total ?? 0} rupees. Estimated delivery time: ${pr.eta?.total_eta_minutes ?? 25} minutes. Delivery address: ${pr.delivery_address ?? user.address}.`;
+          } else if (cartPart?.output) {
+            // Speak ONLY: items, total, estimated delivery time, delivery address
+            const c = cartPart.output.cart as CartView;
+            const itemsStr = c.items
+              .map((i) => `${i.quantity} ${i.name}`)
+              .join(", ");
+            spoken = `Items: ${itemsStr}. Total: ${c.pricing.total} rupees. Estimated delivery time: ${c.etaMinutes ?? 25} minutes. Delivery address: ${user.address}.`;
+          } else if (dishesPart?.output) {
+            // Speak ONLY the top 3 safe selections: dish name, restaurant name, price, ETA + closing question
+            const rawList = (dishesPart.output.dishes ?? dishesPart.output.menu ?? []) as EvaluatedDish[];
+            const fallbackRestName = (dishesPart.output.restaurant as { name?: string } | undefined)?.name ?? "";
+            const topThree = rawList
+              .filter((d) => d.isSafeForUser !== false)
+              .slice(0, 3);
+            if (topThree.length > 0) {
+              const ordinals = ["First", "Second", "Third"];
+              const entries = topThree.map((d, idx) => {
+                const rest = d.restaurantName || fallbackRestName;
+                const fromPart = rest ? ` from ${rest}` : "";
+                return `${ordinals[idx]}, ${d.name}${fromPart}, ${d.price} rupees, ${d.etaMinutes} minutes.`;
+              });
+              spoken = `${entries.join(" ")} Which one would you like to have?`;
+            }
           }
 
           if (spoken) {
