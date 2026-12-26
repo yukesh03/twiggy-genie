@@ -151,7 +151,69 @@ export async function POST(req: Request) {
     const errors: string[] = [];
     let sawRateLimit = false;
 
-    // 1. Gemini native multimodal STT with isolated domain-vocabulary spelling hint (zero example sentences!)
+    // 1. Primary STT: Deepgram Nova-3 (ultra-fast ~800ms, Indian-English/Hinglish accurate, zero hallucination!)
+    const deepgramKey = process.env.DEEPGRAM_API_KEY?.trim();
+    if (deepgramKey) {
+      try {
+        const dgParams = new URLSearchParams({
+          model: "nova-3",
+          smart_format: "true",
+          language: langHint === "hi-IN" ? "multi" : "en-IN",
+        });
+        for (const term of [
+          "Twiggy",
+          "Genie",
+          "biryani",
+          "dosa",
+          "idli",
+          "vada",
+          "paneer",
+          "prawn",
+          "Jain",
+          "peanut",
+          "shellfish",
+        ]) {
+          dgParams.append("keyterm", term);
+        }
+        const res = await fetch(
+          `https://api.deepgram.com/v1/listen?${dgParams.toString()}`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Token ${deepgramKey}`,
+              "Content-Type": mimeType,
+            },
+            body: audioBuf,
+            signal: AbortSignal.timeout(4500),
+          }
+        );
+        if (res.ok) {
+          const json = (await res.json()) as {
+            results?: {
+              channels?: Array<{
+                alternatives?: Array<{ transcript?: string }>;
+              }>;
+            };
+          };
+          const rawText =
+            json.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? "";
+          return NextResponse.json({
+            ok: true,
+            transcript: cleanSpokenTranscript(rawText),
+            model: "deepgram/nova-3",
+            latencyMs: Date.now() - startedAt,
+          });
+        }
+        if (res.status === 429) sawRateLimit = true;
+        errors.push(`deepgram: HTTP ${res.status}`);
+      } catch (dgErr) {
+        errors.push(
+          `deepgram: ${dgErr instanceof Error ? dgErr.message : "network error"}`
+        );
+      }
+    }
+
+    // 2. Gemini native multimodal STT failover with isolated domain-vocabulary spelling hint
     const geminiKey = getGeminiApiKey();
     if (geminiKey) {
       const base64Audio = audioBuf.toString("base64");

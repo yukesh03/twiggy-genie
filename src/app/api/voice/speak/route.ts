@@ -9,8 +9,11 @@ export const maxDuration = 30;
 
 const ttsSchema = z.object({
   text: z.string().min(1).max(1200),
-  voice: z.enum(["Aoede", "Leda", "Kore", "Zephyr"]).optional().default("Aoede"),
+  voice: z.string().optional().default("aura-2-thalia-en"),
 });
+
+// Single locked Deepgram Aura-2 female voice across the entire Genie app (matches public/audio/*.mp3!)
+const DEFAULT_DEEPGRAM_VOICE = process.env.DEEPGRAM_VOICE?.trim() || "aura-2-thalia-en";
 
 // Bounded in-memory cache so common phrases & repeats return in <15ms.
 const audioCache = new Map<string, { buf: Buffer; mime: string }>();
@@ -119,9 +122,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, message: "Nothing to speak." }, { status: 400 });
   }
 
-  const voice = parsed.data.voice;
-  const cacheKey = `${voice}:${cleanText}`;
+  const deepgramKey = process.env.DEEPGRAM_API_KEY?.trim();
   const isStreamMode = new URL(req.url).searchParams.get("stream") === "1";
+  const cacheKey = `${deepgramKey ? DEFAULT_DEEPGRAM_VOICE : parsed.data.voice}:${cleanText}`;
   const cached = audioCache.get(cacheKey);
   if (cached) {
     if (isStreamMode) {
@@ -129,14 +132,15 @@ export async function POST(req: Request) {
         JSON.stringify({
           type: "wav",
           b64: cached.buf.toString("base64"),
-          model: "gemini-cache",
+          mime: cached.mime,
+          model: "tts-cache",
         }) + "\n";
       return new Response(payload, {
         status: 200,
         headers: {
           "Content-Type": "application/x-ndjson",
           "Cache-Control": "private, max-age=3600",
-          "X-Twiggy-TTS": "gemini-cache",
+          "X-Twiggy-TTS": "tts-cache",
         },
       });
     }
@@ -145,11 +149,144 @@ export async function POST(req: Request) {
       headers: {
         "Content-Type": cached.mime,
         "Cache-Control": "private, max-age=3600",
-        "X-Twiggy-TTS": "gemini-cache",
+        "X-Twiggy-TTS": "tts-cache",
       },
     });
   }
 
+  // Primary engine: Deepgram Aura-2 (locked to ONE single voice matching public/audio/*.mp3!)
+  if (deepgramKey) {
+    if (isStreamMode) {
+      try {
+        const upstream = await fetch(
+          `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(DEFAULT_DEEPGRAM_VOICE)}&encoding=linear16&sample_rate=24000&container=none`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Token ${deepgramKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ text: cleanText }),
+            signal: AbortSignal.timeout(10000),
+          }
+        );
+
+        if (upstream.ok && upstream.body) {
+          const reader = upstream.body.getReader();
+          const encoder = new TextEncoder();
+          const collectedPcm: Buffer[] = [];
+          let leftover: Buffer = Buffer.alloc(0);
+
+          const stream = new ReadableStream({
+            async start(controller) {
+              try {
+                while (true) {
+                  const { value, done } = await reader.read();
+                  if (done) break;
+                  if (!value || value.byteLength === 0) continue;
+                  // Keep 16-bit PCM sample alignment strictly even across chunk boundaries
+                  const combined = leftover.length
+                    ? Buffer.concat([leftover, Buffer.from(value)])
+                    : Buffer.from(value);
+                  const usableLen = combined.length - (combined.length % 2);
+                  leftover = combined.subarray(usableLen);
+                  if (usableLen <= 0) continue;
+
+                  const chunkBuf = combined.subarray(0, usableLen);
+                  collectedPcm.push(chunkBuf);
+                  controller.enqueue(
+                    encoder.encode(
+                      JSON.stringify({
+                        type: "pcm",
+                        b64: chunkBuf.toString("base64"),
+                        mime: "audio/l16;rate=24000;channels=1",
+                        model: `deepgram/${DEFAULT_DEEPGRAM_VOICE}`,
+                      }) + "\n"
+                    )
+                  );
+                }
+                if (collectedPcm.length > 0) {
+                  const merged = Buffer.concat(collectedPcm);
+                  const normalized = normalizeTtsAudio(merged, "audio/l16;rate=24000;channels=1");
+                  if (audioCache.size >= MAX_CACHE) {
+                    const firstKey = audioCache.keys().next().value;
+                    if (firstKey) audioCache.delete(firstKey);
+                  }
+                  audioCache.set(cacheKey, normalized);
+                }
+                controller.enqueue(encoder.encode(JSON.stringify({ type: "done" }) + "\n"));
+                controller.close();
+              } catch {
+                controller.close();
+              }
+            },
+          });
+
+          return new Response(stream, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/x-ndjson",
+              "Cache-Control": "no-store",
+              "X-Twiggy-TTS": `deepgram/${DEFAULT_DEEPGRAM_VOICE}`,
+            },
+          });
+        }
+        return NextResponse.json(
+          { ok: false, code: "TTS_ERROR", message: `Deepgram TTS returned HTTP ${upstream.status}` },
+          { status: 503 }
+        );
+      } catch (err) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "TTS_TIMEOUT",
+            message: err instanceof Error ? err.message : "Deepgram TTS request timed out.",
+          },
+          { status: 503 }
+        );
+      }
+    }
+
+    // Non-streaming MP3 endpoint
+    try {
+      const res = await fetch(
+        `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(DEFAULT_DEEPGRAM_VOICE)}&encoding=mp3`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Token ${deepgramKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ text: cleanText }),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (audioCache.size >= MAX_CACHE) {
+          const firstKey = audioCache.keys().next().value;
+          if (firstKey) audioCache.delete(firstKey);
+        }
+        audioCache.set(cacheKey, { buf, mime: "audio/mpeg" });
+        return new Response(new Uint8Array(buf), {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/mpeg",
+            "Cache-Control": "private, max-age=3600",
+            "X-Twiggy-TTS": `deepgram/${DEFAULT_DEEPGRAM_VOICE}`,
+          },
+        });
+      }
+    } catch {
+      // Fall through to clean 503 below — never mix a different voice!
+    }
+    return NextResponse.json(
+      { ok: false, code: "TTS_UNAVAILABLE", message: "Deepgram Aura-2 voice is temporarily unavailable." },
+      { status: 503 }
+    );
+  }
+
+  const voice = parsed.data.voice;
   const geminiKey = getGeminiApiKey();
   if (geminiKey) {
     // Quota-aware failover chain — ALL locked strictly to the exact same `Aoede` voice.

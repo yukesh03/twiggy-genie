@@ -19,9 +19,9 @@ export const GENIE_INVALID_SCRIPT =
 export const GENIE_ORDER_PLACED_SCRIPT =
   "Awesome! Your order has been placed and sent to the kitchen. You can track it live right here!";
 
-export const WELCOME_AUDIO_PATH = "/audio/genie-welcome.wav";
-export const INVALID_AUDIO_PATH = "/audio/genie-invalid.wav";
-export const ORDER_PLACED_AUDIO_PATH = "/audio/genie-order-placed.wav";
+export const WELCOME_AUDIO_PATH = "/audio/genie-welcome.mp3";
+export const INVALID_AUDIO_PATH = "/audio/genie-invalid.mp3";
+export const ORDER_PLACED_AUDIO_PATH = "/audio/genie-order-placed.mp3";
 
 // ---------------------------------------------------------------------------
 // Sequential FIFO Speech Queue (locked to ONE consistent Aoede voice!)
@@ -268,8 +268,8 @@ function cleanSpeechText(raw: string): string {
     .slice(0, 320);
 }
 
-// Slightly brisk, lively speech rate (preserves exact sweet Aoede voice timbre!)
-const GENIE_PLAYBACK_RATE = 1.08;
+// Natural conversational pace (preserves exact Deepgram Aura-2 Thalia timbre!)
+const GENIE_PLAYBACK_RATE = 1.03;
 let activeStreamAudioCtx: AudioContext | null = null;
 let cloudQuotaHit = false;
 const voiceQuotaListeners = new Set<(hit: boolean) => void>();
@@ -377,7 +377,7 @@ async function streamAoedeSpeech(
     const res = await fetch("/api/voice/speak?stream=1", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: clean, voice: "Aoede" }),
+      body: JSON.stringify({ text: clean, voice: "aura-2-thalia-en" }),
       signal,
     });
     if (!res.ok || !res.body || gen !== queueGeneration) return false;
@@ -427,11 +427,11 @@ async function streamAoedeSpeech(
           continue;
         }
         if (evt.type === "wav" && evt.b64) {
-          // Cached full WAV returned in <15ms -> play straight on unlocked sharedAudioEl!
+          // Cached full audio returned in <15ms -> play straight on unlocked sharedAudioEl!
           const bytes = base64ToUint8(evt.b64);
           const copy = new Uint8Array(bytes.byteLength);
           copy.set(bytes);
-          const blob = new Blob([copy], { type: "audio/wav" });
+          const blob = new Blob([copy], { type: evt.mime || "audio/wav" });
           const url = URL.createObjectURL(blob);
           currentBlobUrl = url;
           const ok = await playAudioUrl(url, gen, messageId);
@@ -1320,9 +1320,9 @@ export function VoiceOutputToggle({
       title={
         enabled
           ? quotaHit
-            ? "Genie voice on · Aoede (Gemini daily free-tier TTS limit reached — dynamic replies sweep silently until reset)"
-            : "Mute Genie voice (Aoede)"
-          : "Turn on Genie voice (Aoede)"
+            ? "Genie voice on · Aura-2 Thalia (temporarily unavailable — text sweep running)"
+            : "Mute Genie voice"
+          : "Turn on Genie voice"
       }
       aria-label={enabled ? "Mute Genie voice" : "Enable Genie voice"}
       className={cn(
