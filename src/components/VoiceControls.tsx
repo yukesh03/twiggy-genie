@@ -378,9 +378,10 @@ export function speakText(raw: string) {
 // ---------------------------------------------------------------------------
 // Minimal Animated Mic Button with Silent Background VAD Auto-Stop (Draft-Only)
 // ---------------------------------------------------------------------------
-const SILENCE_AUTO_STOP_MS = 2200;
+const SILENCE_AUTO_STOP_MS = 2000;
 const NO_SPEECH_TIMEOUT_MS = 10000;
 const CALIBRATION_MS = 350;
+const CLIENT_TRANSCRIBE_TIMEOUT_MS = 9500;
 
 function encodePcmToWav(
   chunks: Float32Array[],
@@ -401,7 +402,6 @@ function encodePcmToWav(
   const rawLen = Math.max(1, Math.round(merged.length / ratio));
   const raw16 = new Float32Array(rawLen);
   let peak = 0;
-  let sumSq = 0;
 
   for (let i = 0; i < rawLen; i++) {
     const start = Math.floor(i * ratio);
@@ -416,14 +416,13 @@ function encodePcmToWav(
     raw16[i] = sample;
     const abs = Math.abs(sample);
     if (abs > peak) peak = abs;
-    sumSq += sample * sample;
   }
 
-  const rms = Math.sqrt(sumSq / rawLen);
-  if (peak < 0.035 || rms < 0.008) return { blob: null };
+  // Only reject pure digital silence before trimming (avoid long waiting silence diluting RMS!)
+  if (peak < 0.03) return { blob: null };
 
   const frameWin = 320;
-  const trimThresh = Math.max(0.018, speechThreshold * 0.65);
+  const trimThresh = Math.max(0.015, speechThreshold * 0.58);
   let firstActive = 0;
   let lastActive = rawLen - 1;
   let foundActive = false;
@@ -442,11 +441,19 @@ function encodePcmToWav(
   }
   if (!foundActive) return { blob: null };
 
-  const pad = Math.round(targetRate * 0.25);
+  const pad = Math.round(targetRate * 0.22);
   const trimStart = Math.max(0, firstActive - pad);
   const trimEnd = Math.min(rawLen, lastActive + pad);
   const finalLen = trimEnd - trimStart;
-  if (finalLen < targetRate * 0.25) return { blob: null };
+  if (finalLen < targetRate * 0.22) return { blob: null };
+
+  // Check RMS on the trimmed active speech segment instead of the entire clip
+  let activeSumSq = 0;
+  for (let i = trimStart; i < trimEnd; i++) {
+    activeSumSq += raw16[i] * raw16[i];
+  }
+  const activeRms = Math.sqrt(activeSumSq / Math.max(1, finalLen));
+  if (activeRms < 0.006) return { blob: null };
 
   const downsampled = new Int16Array(finalLen);
   for (let i = 0; i < finalLen; i++) {
@@ -506,11 +513,13 @@ export function VoiceMicButton({
   const speechDetectedRef = useRef(false);
   const silenceSinceRef = useRef<number | null>(null);
   const finishingRef = useRef(false);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
+  const uploadGenRef = useRef(0);
 
   const cleanupHardware = () => {
     if (processorRef.current) {
-      processorRef.current.disconnect();
       processorRef.current.onaudioprocess = null;
+      processorRef.current.disconnect();
       processorRef.current = null;
     }
     if (sourceNodeRef.current) {
@@ -525,7 +534,22 @@ export function VoiceMicButton({
       for (const track of streamRef.current.getTracks()) track.stop();
       streamRef.current = null;
     }
+    speechDetectedRef.current = false;
+    activeFramesRef.current = 0;
+    consecutiveLoudRef.current = 0;
+    silenceSinceRef.current = null;
     setLevel(0.15);
+  };
+
+  const cancelTranscription = () => {
+    uploadGenRef.current += 1;
+    if (transcribeAbortRef.current) {
+      transcribeAbortRef.current.abort();
+      transcribeAbortRef.current = null;
+    }
+    finishingRef.current = false;
+    setPhase("idle");
+    setErrorMsg(null);
   };
 
   useEffect(() => {
@@ -536,13 +560,31 @@ export function VoiceMicButton({
     );
     return () => {
       cleanupHardware();
+      if (transcribeAbortRef.current) {
+        transcribeAbortRef.current.abort();
+        transcribeAbortRef.current = null;
+      }
     };
   }, []);
+
+  // Auto-dismiss transient mic errors after 4.5s so pills never linger forever
+  useEffect(() => {
+    if (!errorMsg) return;
+    const t = window.setTimeout(() => setErrorMsg(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [errorMsg]);
 
   if (!supported) return null;
 
   const uploadForTranscription = async (wavBlob: Blob) => {
+    const gen = ++uploadGenRef.current;
+    if (transcribeAbortRef.current) transcribeAbortRef.current.abort();
+    const ac = new AbortController();
+    transcribeAbortRef.current = ac;
+    const timeoutId = window.setTimeout(() => ac.abort(), CLIENT_TRANSCRIBE_TIMEOUT_MS);
+
     setPhase("transcribing");
+    setErrorMsg(null);
     try {
       const fd = new FormData();
       fd.append("audio", new File([wavBlob], "order.wav", { type: "audio/wav" }));
@@ -551,13 +593,16 @@ export function VoiceMicButton({
       const res = await fetch("/api/voice/transcribe", {
         method: "POST",
         body: fd,
+        signal: ac.signal,
       });
+      if (gen !== uploadGenRef.current) return;
       const json = (await res.json()) as {
         ok: boolean;
         transcript?: string;
         message?: string;
         skippedSilence?: boolean;
       };
+      if (gen !== uploadGenRef.current) return;
       if (!json.ok) {
         setErrorMsg(json.message ?? "Transcription failed. Please try again.");
         return;
@@ -568,12 +613,22 @@ export function VoiceMicButton({
         return;
       }
       // Draft-only: drop into the chat input box for user review/edit/send
+      setErrorMsg(null);
       onTranscript(text, true);
-    } catch {
-      setErrorMsg("Network error while transcribing.");
+    } catch (err) {
+      if (gen !== uploadGenRef.current) return;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setErrorMsg("Transcription timed out. Please try speaking again.");
+      } else {
+        setErrorMsg("Network error while transcribing.");
+      }
     } finally {
-      setPhase("idle");
-      finishingRef.current = false;
+      window.clearTimeout(timeoutId);
+      if (transcribeAbortRef.current === ac) transcribeAbortRef.current = null;
+      if (gen === uploadGenRef.current) {
+        setPhase("idle");
+        finishingRef.current = false;
+      }
     }
   };
 
@@ -736,13 +791,17 @@ export function VoiceMicButton({
           className="fixed bottom-24 left-1/2 z-40 -translate-x-1/2"
         >
           {errorMsg ? (
-            <div className="flex items-center gap-2.5 rounded-full border border-danger/25 bg-white px-4 py-2 text-xs font-medium text-danger shadow-lg">
+            <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-danger/25 bg-white pl-4 pr-2 py-1.5 text-xs font-medium text-danger shadow-lg">
               <span>{errorMsg}</span>
               <button
                 type="button"
-                onClick={() => setErrorMsg(null)}
-                aria-label="Dismiss"
-                className="text-ink-muted hover:text-ink"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setErrorMsg(null);
+                }}
+                aria-label="Dismiss voice notice"
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-danger-soft hover:text-danger"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -792,6 +851,23 @@ export function VoiceMicButton({
                     ? "Speech detected"
                     : "Start speaking"}
               </span>
+
+              {/* Cancel button while transcribing so user is never stuck waiting */}
+              {phase === "transcribing" && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelTranscription();
+                  }}
+                  aria-label="Cancel transcription"
+                  title="Cancel transcription"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border text-ink-muted hover:bg-surface-subtle hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
 
               {/* Compact controls during recording */}
               {phase === "recording" && (

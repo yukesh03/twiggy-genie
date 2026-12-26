@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  ArrowRight,
   Bike,
   Check,
   CheckCircle2,
@@ -24,46 +25,58 @@ const STAGES: Array<{
   label: string;
   headline: string;
   subtitle: string;
+  wish: string;
+  nextLabel: string | null;
   chipLabel: string;
   icon: typeof Receipt;
 }> = [
   {
     key: "PLACED",
     label: "Placed",
-    headline: "Order received",
-    subtitle: "Waiting for the restaurant to confirm your ticket",
-    chipLabel: "Sent to kitchen",
+    headline: "Order placed!",
+    subtitle: "Your order ticket has reached the restaurant",
+    wish: "Waiting for kitchen confirmation — usually takes seconds",
+    nextLabel: "Order accepted",
+    chipLabel: "Ticket sent",
     icon: Receipt,
   },
   {
     key: "ACCEPTED",
     label: "Accepted",
     headline: "Order accepted!",
-    subtitle: "Assigning the nearest delivery partner for pickup",
-    chipLabel: "Partner assigning",
+    subtitle: "Kitchen confirmed your items and queued preparation",
+    wish: "Great choice! A delivery partner is being assigned nearby",
+    nextLabel: "Preparing",
+    chipLabel: "Confirmed",
     icon: CheckCircle2,
   },
   {
     key: "PREPARING",
     label: "Preparing",
     headline: "Chef is cooking fresh",
-    subtitle: "Your meal is on the flame — carefully packed to stay hot",
+    subtitle: "Carefully prepared and packed hot just for you",
+    wish: "Good food takes a moment — thank you for your patience!",
+    nextLabel: "On the way",
     chipLabel: "Cooking now",
     icon: ChefHat,
   },
   {
     key: "OUT_FOR_DELIVERY",
     label: "On the way",
-    headline: "Zooming to your door",
-    subtitle: "Delivery partner picked up your order and is en route",
-    chipLabel: "Live GPS route",
+    headline: "On the way to your door",
+    subtitle: "Picked up from the restaurant and zooming along the route",
+    wish: "Get ready — your hot meal is arriving soon!",
+    nextLabel: "Delivered",
+    chipLabel: "Live route",
     icon: Bike,
   },
   {
     key: "DELIVERED",
     label: "Delivered",
     headline: "Delivered! Enjoy your meal",
-    subtitle: "Freshly dropped at your doorstep. Bon appétit!",
+    subtitle: "Handed over right at your doorstep",
+    wish: "Hope every bite is delicious — bon appétit!",
+    nextLabel: null,
     chipLabel: "Arrived",
     icon: Home,
   },
@@ -77,18 +90,34 @@ const P3 = { x: 554, y: 40 };
 const ROUTE_PATH = `M ${P0.x} ${P0.y} C ${P1.x} ${P1.y}, ${P2.x} ${P2.y}, ${P3.x} ${P3.y}`;
 
 function cubicPoint(t: number): { x: number; y: number } {
-  const u = 1 - t;
+  const c = Math.max(0, Math.min(1, t));
+  const u = 1 - c;
   const x =
     u * u * u * P0.x +
-    3 * u * u * t * P1.x +
-    3 * u * t * t * P2.x +
-    t * t * t * P3.x;
+    3 * u * u * c * P1.x +
+    3 * u * c * c * P2.x +
+    c * c * c * P3.x;
   const y =
     u * u * u * P0.y +
-    3 * u * u * t * P1.y +
-    3 * u * t * t * P2.y +
-    t * t * t * P3.y;
+    3 * u * u * c * P1.y +
+    3 * u * c * c * P2.y +
+    c * c * c * P3.y;
   return { x, y };
+}
+
+function cubicAngleDeg(t: number): number {
+  const c = Math.max(0.001, Math.min(0.999, t));
+  const u = 1 - c;
+  const dx =
+    3 * u * u * (P1.x - P0.x) +
+    6 * u * c * (P2.x - P1.x) +
+    3 * c * c * (P3.x - P2.x);
+  const dy =
+    3 * u * u * (P1.y - P0.y) +
+    6 * u * c * (P2.y - P1.y) +
+    3 * c * c * (P3.y - P2.y);
+  const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  return Math.max(-14, Math.min(14, deg));
 }
 
 export function LiveOrderTracker({
@@ -106,6 +135,13 @@ export function LiveOrderTracker({
   const [streamConnected, setStreamConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  // Smooth continuous bike progression along the curved route (0 = restaurant, ~0.96 = right at home door!)
+  const [riderT, setRiderT] = useState<number>(() => {
+    const st = initialOrder?.status;
+    if (st === "DELIVERED") return 0.96;
+    if (st === "OUT_FOR_DELIVERY") return 0.72;
+    return 0.04;
+  });
 
   useEffect(() => {
     let active = true;
@@ -142,6 +178,55 @@ export function LiveOrderTracker({
       es.close();
     };
   }, [orderId, initialOrder?.status, onOrderUpdate]);
+
+  // Animate the bike icon smoothly along the curved road whenever stage transitions
+  const statusKey = order?.status;
+  useEffect(() => {
+    if (!statusKey || statusKey === "CANCELLED") return;
+    const targetT =
+      statusKey === "DELIVERED"
+        ? 0.96
+        : statusKey === "OUT_FOR_DELIVERY"
+          ? 0.84
+          : 0.04;
+
+    if (statusKey === "OUT_FOR_DELIVERY") {
+      // Unfold map and glide bike smoothly from the restaurant right across to near home
+      let rafId = 0;
+      const startT = 0.06;
+      const durationMs = 3600;
+      const startTime = performance.now();
+      const step = (now: number) => {
+        const elapsed = Math.min(1, (now - startTime) / durationMs);
+        // Ease-out cubic so bike accelerates briskly out of kitchen then glides smoothly
+        const eased = 1 - Math.pow(1 - elapsed, 3);
+        setRiderT(startT + (targetT - startT) * eased);
+        if (elapsed < 1) rafId = window.requestAnimationFrame(step);
+      };
+      rafId = window.requestAnimationFrame(step);
+      return () => window.cancelAnimationFrame(rafId);
+    }
+
+    // On DELIVERED, glide seamlessly right up to the doorstep home pin (zero gap!)
+    if (statusKey === "DELIVERED") {
+      let rafId = 0;
+      const startTime = performance.now();
+      const durationMs = 950;
+      let startVal = riderT >= 0.94 ? 0.96 : riderT;
+      if (startVal < 0.7) startVal = 0.78;
+      const step = (now: number) => {
+        const elapsed = Math.min(1, (now - startTime) / durationMs);
+        const eased = 1 - Math.pow(1 - elapsed, 3);
+        setRiderT(startVal + (0.96 - startVal) * eased);
+        if (elapsed < 1) rafId = window.requestAnimationFrame(step);
+      };
+      rafId = window.requestAnimationFrame(step);
+      return () => window.cancelAnimationFrame(rafId);
+    }
+
+    setRiderT(targetT);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusKey]);
 
   const handleAdvance = async () => {
     setBusy(true);
@@ -194,22 +279,13 @@ export function LiveOrderTracker({
 
   const cancelled = order.status === "CANCELLED";
   const delivered = order.status === "DELIVERED";
+  const isRouteOpen = order.status === "OUT_FOR_DELIVERY" || delivered;
   const stageIdx = Math.max(0, STAGES.findIndex((s) => s.key === order.status));
   const activeStage = STAGES[stageIdx] ?? STAGES[0];
-  const progressRatio = cancelled
-    ? 0
-    : delivered
-      ? 1
-      : order.status === "OUT_FOR_DELIVERY"
-        ? 0.72
-        : order.status === "PREPARING"
-          ? 0.36
-          : order.status === "ACCEPTED"
-            ? 0.16
-            : 0.05;
 
-  // Park scooter cleanly right next to the destination pin once delivered so both icons stay visible
-  const rider = cubicPoint(delivered ? 0.91 : progressRatio);
+  const routeStrokePct = delivered ? 100 : Math.min(100, Math.round(riderT * 100));
+  const rider = cubicPoint(delivered ? 0.96 : riderT);
+  const riderAngle = delivered ? 0 : cubicAngleDeg(riderT);
   const totalQty = order.items.reduce((s, i) => s + i.quantity, 0);
 
   const heroClass = cancelled
@@ -217,7 +293,7 @@ export function LiveOrderTracker({
     : delivered
       ? "bg-[linear-gradient(120deg,#0c5a32_0%,#127241_58%,#199153_100%)] text-white"
       : order.status === "PREPARING"
-        ? "bg-[linear-gradient(120deg,#072c8f_0%,#0959ec_65%,#1c78ff_100%)] text-white"
+        ? "bg-[linear-gradient(120deg,#082b7e_0%,#0959ec_58%,#1872f5_100%)] text-white"
         : "bg-[linear-gradient(120deg,#062a86_0%,#0959ec_58%,#2279ff_100%)] text-white";
 
   const stepBarPct = cancelled ? 0 : (stageIdx / (STAGES.length - 1)) * 100;
@@ -255,10 +331,16 @@ export function LiveOrderTracker({
                 )}
                 {activeStage.chipLabel}
               </span>
+              {!cancelled && activeStage.nextLabel && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-white/12 px-2 py-0.5 text-[10px] font-semibold text-white/95">
+                  Next: {activeStage.nextLabel}
+                  <ArrowRight className="h-2.5 w-2.5" aria-hidden="true" />
+                </span>
+              )}
               <span
                 className={cn(
                   "font-mono text-[11px] font-semibold",
-                  cancelled ? "text-ink-muted" : "text-white/80"
+                  cancelled ? "text-ink-muted" : "text-white/75"
                 )}
               >
                 {order.id}
@@ -288,12 +370,12 @@ export function LiveOrderTracker({
             <p
               className={cn(
                 "mt-0.5 text-xs",
-                cancelled ? "text-ink-muted" : "text-white/85"
+                cancelled ? "text-ink-muted" : "text-white/88"
               )}
             >
               {cancelled
                 ? `${order.restaurantName} · ₹${order.total} · Cancelled`
-                : activeStage.subtitle}
+                : `${activeStage.subtitle}`}
             </p>
           </div>
 
@@ -331,192 +413,254 @@ export function LiveOrderTracker({
         </div>
       </div>
 
-      {/* Animated Swiggy/Zomato-style City Map & Gliding Scooter */}
+      {/* Pipeline Stage Centerpiece */}
       {!cancelled && !compact && (
-        <div className="relative border-b border-border bg-[#f1f6ff] px-3 pt-3 pb-2.5 sm:px-4">
-          <div className="relative overflow-hidden rounded-xl border border-[#d6e4fb] bg-[#f7faff]">
-            {/* Map status chip */}
-            <div className="absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-white/95 px-2.5 py-1 text-[10.5px] font-bold text-ink shadow-xs backdrop-blur-sm">
-              {order.status === "PREPARING" ? (
-                <>
-                  <ChefHat className="h-3 w-3 text-saffron" aria-hidden="true" />
-                  Freshly preparing at kitchen
-                </>
-              ) : order.status === "OUT_FOR_DELIVERY" ? (
-                <>
-                  <Navigation className="h-3 w-3 text-spice" aria-hidden="true" />
-                  Partner en route · {order.distanceKm} km
-                </>
-              ) : delivered ? (
-                <>
-                  <Check className="h-3 w-3 text-cardamom" aria-hidden="true" />
-                  Handed over safely
-                </>
-              ) : (
-                <>
-                  <Store className="h-3 w-3 text-spice" aria-hidden="true" />
-                  {order.restaurantName}
-                </>
+        <div className="border-b border-border bg-[#f1f6ff] px-3 pt-3 pb-2.5 sm:px-4">
+          {!isRouteOpen ? (
+            /* Pre-dispatch stages: PLACED -> ACCEPTED -> PREPARING (unique animated kitchen visuals!) */
+            <div className="flex flex-col items-center justify-between gap-3 rounded-xl border border-[#d6e4fb] bg-white px-4 py-4 sm:flex-row">
+              <div className="flex items-center gap-3.5 min-w-0">
+                {order.status === "PREPARING" ? (
+                  /* Unique steaming cooking pot SVG */
+                  <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-saffron-soft border border-saffron/25">
+                    <svg viewBox="0 0 48 48" className="h-11 w-11" aria-hidden="true">
+                      <path
+                        d="M17 14 Q15 9 18 6"
+                        fill="none"
+                        stroke="#945405"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        className="tracker-steam-1"
+                      />
+                      <path
+                        d="M24 13 Q22 8 25 5"
+                        fill="none"
+                        stroke="#945405"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        className="tracker-steam-2"
+                      />
+                      <path
+                        d="M31 14 Q29 9 32 6"
+                        fill="none"
+                        stroke="#945405"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        className="tracker-steam-1"
+                      />
+                      <g className="tracker-pot-simmer">
+                        <rect x="10" y="21" width="28" height="14" rx="5" fill="#0959ec" />
+                        <rect x="8" y="18" width="32" height="4" rx="2" fill="#08193d" />
+                        <rect x="20" y="15" width="8" height="3" rx="1.5" fill="#08193d" />
+                        <circle cx="8" cy="24" r="2" fill="#08193d" />
+                        <circle cx="40" cy="24" r="2" fill="#08193d" />
+                      </g>
+                      <rect
+                        x="13"
+                        y="38"
+                        width="22"
+                        height="3"
+                        rx="1.5"
+                        fill="#f59e0b"
+                        className="tracker-heat-glow"
+                      />
+                    </svg>
+                  </div>
+                ) : order.status === "ACCEPTED" ? (
+                  <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-cardamom-soft border border-cardamom/25 tracker-badge-pop">
+                    <CheckCircle2 className="h-7 w-7 text-cardamom" aria-hidden="true" />
+                    <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-lime-pop text-ink shadow-xs">
+                      <Bike className="h-3 w-3" aria-hidden="true" />
+                    </span>
+                  </div>
+                ) : (
+                  <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-spice-soft border border-spice/20 tracker-ticket-pulse">
+                    <Receipt className="h-7 w-7 text-spice" aria-hidden="true" />
+                  </div>
+                )}
+
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-display text-sm font-extrabold text-ink">
+                      {order.status === "PREPARING"
+                        ? `${order.restaurantName} is cooking your meal`
+                        : order.status === "ACCEPTED"
+                          ? `${order.restaurantName} accepted your order`
+                          : `Order ticket sent to ${order.restaurantName}`}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-ink-muted">{activeStage.wish}</p>
+                </div>
+              </div>
+
+              {activeStage.nextLabel && (
+                <div className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-canvas px-3 py-1.5 text-[11px] font-bold text-ink border border-border">
+                  <Store className="h-3.5 w-3.5 text-spice" aria-hidden="true" />
+                  <span>
+                    Up next: <span className="text-spice">{activeStage.nextLabel}</span>
+                  </span>
+                </div>
               )}
             </div>
-
-            <svg
-              viewBox="0 0 600 108"
-              preserveAspectRatio="xMidYMid slice"
-              className="block h-28 w-full sm:h-32"
-              role="img"
-              aria-label={`Live route progress ${order.progressPercent}%`}
-            >
-              {/* Seamless full-width stylized city blocks & park patches */}
-              <rect width="600" height="108" fill="#f3f7ff" />
-              <path
-                d="M-10 34 L610 22 M-10 78 L610 86 M110 0 L92 108 M235 0 L254 108 M370 0 L356 108 M492 0 L512 108"
-                stroke="#e0eaf9"
-                strokeWidth="7"
-              />
-              <rect x="130" y="38" width="66" height="28" rx="6" fill="#e4f4e4" />
-              <rect x="278" y="14" width="60" height="22" rx="6" fill="#e8f6e8" />
-              <rect x="176" y="74" width="64" height="22" rx="6" fill="#e8f0fc" />
-              <rect x="404" y="64" width="66" height="28" rx="6" fill="#e4f4e4" />
-              <rect x="524" y="66" width="52" height="26" rx="6" fill="#e8f0fc" />
-
-              {/* Remaining dashed road */}
-              <path
-                d={ROUTE_PATH}
-                fill="none"
-                stroke="#b7cbe8"
-                strokeWidth="4"
-                strokeDasharray="6 5"
-                strokeLinecap="round"
-                className={!delivered ? "tracker-dash-flow" : undefined}
-              />
-
-              {/* Active travelled route */}
-              <path
-                d={ROUTE_PATH}
-                fill="none"
-                stroke={delivered ? "#127241" : "#0959ec"}
-                strokeWidth="4.5"
-                strokeLinecap="round"
-                pathLength="100"
-                strokeDasharray="100"
-                strokeDashoffset={100 - Math.round(progressRatio * 100)}
-                style={{ transition: "stroke-dashoffset 0.85s cubic-bezier(0.22, 1, 0.36, 1)" }}
-              />
-
-              {/* Restaurant pin (left) */}
-              <g transform={`translate(${P0.x}, ${P0.y})`}>
-                {order.status === "PREPARING" && (
-                  <>
-                    <path
-                      d="M -4 -14 Q -6 -19 -3 -22"
-                      fill="none"
-                      stroke="#945405"
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                      className="tracker-steam-1"
-                    />
-                    <path
-                      d="M 3 -14 Q 1 -19 4 -22"
-                      fill="none"
-                      stroke="#945405"
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                      className="tracker-steam-2"
-                    />
-                  </>
-                )}
-                <circle r="11" fill="#08193d" stroke="#ffffff" strokeWidth="2.5" />
-                <rect x="-4.5" y="-3.5" width="9" height="7" rx="1.5" fill="#baff32" />
-                <line x1="-5" y1="-3.5" x2="5" y2="-3.5" stroke="#ffffff" strokeWidth="1.5" />
-              </g>
-
-              {/* Pulsing destination home pin (right) */}
-              <g transform={`translate(${P3.x}, ${P3.y})`}>
-                {!delivered && (
-                  <circle r="11" fill="#127241" opacity="0.28" className="tracker-pin-ring" />
-                )}
-                <circle
-                  r="11"
-                  fill={delivered ? "#127241" : "#0959ec"}
-                  stroke="#ffffff"
-                  strokeWidth="2.5"
-                />
-                <path
-                  d="M -5 1 L 0 -4 L 5 1 M -3.2 0.8 V 4.8 H 3.2 V 0.8"
-                  fill="none"
-                  stroke="#ffffff"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </g>
-
-              {/* Animated Scooter Rider Badge */}
-              <g
-                style={{
-                  transform: `translate(${rider.x}px, ${rider.y}px)`,
-                  transition: "transform 0.85s cubic-bezier(0.22, 1, 0.36, 1)",
-                }}
-              >
-                <g className={order.status === "OUT_FOR_DELIVERY" ? "tracker-scooter-bob" : undefined}>
-                  {/* Speed streaks when actively riding */}
-                  {order.status === "OUT_FOR_DELIVERY" && (
+          ) : (
+            /* Dispatch & Delivery: Smoothly opens the full-width city map and rides bike all the way HOME! */
+            <div className="tracker-map-open">
+              <div className="relative overflow-hidden rounded-xl border border-[#d6e4fb] bg-[#f3f7ff]">
+                <div className="absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-white/95 px-2.5 py-1 text-[10.5px] font-bold text-ink shadow-xs backdrop-blur-sm">
+                  {delivered ? (
                     <>
-                      <line
-                        x1="-16"
-                        y1="-3"
-                        x2="-25"
-                        y2="-3"
-                        stroke="#0959ec"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        className="tracker-speed-1"
-                      />
-                      <line
-                        x1="-15"
-                        y1="3"
-                        x2="-22"
-                        y2="3"
-                        stroke="#127241"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        className="tracker-speed-2"
-                      />
-                      {/* Soft headlight beam */}
-                      <polygon points="10,-2 24,-8 24,8" fill="#baff32" opacity="0.32" />
+                      <Check className="h-3 w-3 text-cardamom" aria-hidden="true" />
+                      Delivered to your door
+                    </>
+                  ) : (
+                    <>
+                      <Navigation className="h-3 w-3 text-spice" aria-hidden="true" />
+                      Rider heading home · {order.distanceKm} km
                     </>
                   )}
-                  <circle
-                    r="13"
-                    fill="#baff32"
-                    stroke="#08193d"
-                    strokeWidth="2"
-                  />
-                  {/* Tiny stylized scooter silhouette */}
-                  <circle cx="-4.5" cy="4.2" r="2.2" fill="#08193d" />
-                  <circle cx="4.8" cy="4.2" r="2.2" fill="#08193d" />
-                  <path
-                    d="M -4.5 2 H 2 L 4 -3 H 6 M -3.5 -2 H 0.5 L 1.5 1.8"
-                    fill="none"
-                    stroke="#08193d"
-                    strokeWidth="1.7"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <rect x="-6.5" y="-5.5" width="4.5" height="4.2" rx="1" fill="#0959ec" />
-                </g>
-              </g>
-            </svg>
-          </div>
+                </div>
 
-          <div className="mt-2 flex items-center justify-between px-1 text-[11px] font-semibold text-ink-muted tabular-nums">
-            <span className="truncate max-w-[42%] text-ink">{order.restaurantName}</span>
-            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-spice border border-border">
-              {order.distanceKm} km away
-            </span>
-            <span className="text-ink">Your door</span>
-          </div>
+                <svg
+                  viewBox="0 0 600 108"
+                  preserveAspectRatio="xMidYMid slice"
+                  className="block h-32 w-full sm:h-36"
+                  role="img"
+                  aria-label={`Live route progress ${routeStrokePct}%`}
+                >
+                  {/* Seamless full-width stylized city blocks & park patches */}
+                  <rect width="600" height="108" fill="#f3f7ff" />
+                  <path
+                    d="M-10 34 L610 22 M-10 78 L610 86 M110 0 L92 108 M235 0 L254 108 M370 0 L356 108 M492 0 L512 108"
+                    stroke="#e0eaf9"
+                    strokeWidth="7"
+                  />
+                  <rect x="130" y="38" width="66" height="28" rx="6" fill="#e4f4e4" />
+                  <rect x="278" y="14" width="60" height="22" rx="6" fill="#e8f6e8" />
+                  <rect x="176" y="74" width="64" height="22" rx="6" fill="#e8f0fc" />
+                  <rect x="404" y="64" width="66" height="28" rx="6" fill="#e4f4e4" />
+                  <rect x="524" y="66" width="52" height="26" rx="6" fill="#e8f0fc" />
+
+                  {/* Remaining dashed road */}
+                  <path
+                    d={ROUTE_PATH}
+                    fill="none"
+                    stroke="#b7cbe8"
+                    strokeWidth="4.5"
+                    strokeDasharray="6 5"
+                    strokeLinecap="round"
+                    className={!delivered ? "tracker-dash-flow" : undefined}
+                  />
+
+                  {/* Active travelled route synced exactly with riderT */}
+                  <path
+                    d={ROUTE_PATH}
+                    fill="none"
+                    stroke={delivered ? "#127241" : "#0959ec"}
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    pathLength="100"
+                    strokeDasharray="100"
+                    strokeDashoffset={100 - routeStrokePct}
+                  />
+
+                  {/* Restaurant pin (start) */}
+                  <g transform={`translate(${P0.x}, ${P0.y})`}>
+                    <circle r="11" fill="#08193d" stroke="#ffffff" strokeWidth="2.5" />
+                    <rect x="-4.5" y="-3.5" width="9" height="7" rx="1.5" fill="#baff32" />
+                    <line x1="-5" y1="-3.5" x2="5" y2="-3.5" stroke="#ffffff" strokeWidth="1.5" />
+                  </g>
+
+                  {/* Pulsing destination home pin (end) */}
+                  <g transform={`translate(${P3.x}, ${P3.y})`}>
+                    <circle
+                      r="11"
+                      fill={delivered ? "#127241" : "#0959ec"}
+                      opacity={delivered ? "0.22" : "0.3"}
+                      className={!delivered ? "tracker-pin-ring" : undefined}
+                    />
+                    <circle
+                      r="12"
+                      fill={delivered ? "#127241" : "#0959ec"}
+                      stroke="#ffffff"
+                      strokeWidth="2.5"
+                    />
+                    <path
+                      d="M -5 1 L 0 -4 L 5 1 M -3.2 0.8 V 4.8 H 3.2 V 0.8"
+                      fill="none"
+                      stroke="#ffffff"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+
+                  {/* Animated Bike / Scooter Rider Badge — rides right up to the Home door! */}
+                  <g
+                    transform={`translate(${rider.x.toFixed(1)}, ${rider.y.toFixed(1)}) rotate(${riderAngle.toFixed(1)})`}
+                  >
+                    <g className={!delivered ? "tracker-scooter-bob" : undefined}>
+                      {!delivered && (
+                        <>
+                          <line
+                            x1="-15"
+                            y1="-3"
+                            x2="-25"
+                            y2="-3"
+                            stroke="#0959ec"
+                            strokeWidth="1.9"
+                            strokeLinecap="round"
+                            className="tracker-speed-1"
+                          />
+                          <line
+                            x1="-14"
+                            y1="3"
+                            x2="-22"
+                            y2="3"
+                            stroke="#127241"
+                            strokeWidth="1.9"
+                            strokeLinecap="round"
+                            className="tracker-speed-2"
+                          />
+                          <polygon points="10,-2 26,-9 26,9" fill="#baff32" opacity="0.34" />
+                        </>
+                      )}
+                      <circle
+                        r="11.5"
+                        fill="#baff32"
+                        stroke="#08193d"
+                        strokeWidth="2"
+                      />
+                      {/* Stylized bike/scooter icon */}
+                      <circle cx="-4" cy="3.8" r="2" fill="#08193d" />
+                      <circle cx="4.3" cy="3.8" r="2" fill="#08193d" />
+                      <path
+                        d="M -4 1.8 H 1.8 L 3.8 -2.8 H 5.6 M -3.2 -1.8 H 0.4 L 1.4 1.6"
+                        fill="none"
+                        stroke="#08193d"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <rect x="-6" y="-5" width="4" height="3.8" rx="1" fill="#0959ec" />
+                    </g>
+                  </g>
+                </svg>
+              </div>
+
+              <div className="mt-2 flex items-center justify-between px-1 text-[11px] font-semibold text-ink-muted tabular-nums">
+                <span className="truncate max-w-[42%] text-ink">{order.restaurantName}</span>
+                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-spice border border-border">
+                  {delivered ? "Arrived · 0 m away" : `${order.distanceKm} km route`}
+                </span>
+                <span className={delivered ? "font-bold text-cardamom" : "text-ink"}>Your door</span>
+              </div>
+              {delivered && (
+                <p className="mt-1.5 text-center text-[11.5px] font-semibold text-cardamom">
+                  {activeStage.wish}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 

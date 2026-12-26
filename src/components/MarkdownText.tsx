@@ -111,16 +111,20 @@ export function MarkdownText({
   content: string;
   speakingProgress?: number | null;
 }) {
+  // Run left-to-right reveal at 2x speed so text reads briskly ahead of Genie's voice
+  const acceleratedProgress =
+    typeof speakingProgress === "number" && speakingProgress >= 0
+      ? Math.min(1, speakingProgress * 2)
+      : null;
+
   const animating =
-    typeof speakingProgress === "number" &&
-    speakingProgress >= 0 &&
-    speakingProgress < 0.99;
+    acceleratedProgress !== null && acceleratedProgress < 0.99;
 
   const cursor: RevealCursor | null = animating
     ? {
         index: 0,
         total: Math.max(1, countWords(content)),
-        progress: speakingProgress,
+        progress: acceleratedProgress,
       }
     : null;
 

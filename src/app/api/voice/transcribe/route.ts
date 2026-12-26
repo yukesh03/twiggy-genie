@@ -159,8 +159,14 @@ export async function POST(req: Request) {
           ? "Transcribe strictly verbatim ONLY the human speech clearly audible in this audio (English or Hinglish in Latin script). If the audio is silent, faint, background noise, or unclear, return an empty string. Never invent, guess, or add words."
           : "Transcribe strictly verbatim ONLY the human speech clearly audible in this audio. If the audio is silent, faint, background noise, or unclear, return an empty string. Never invent, guess, or add words.";
 
-      // Try dedicated fast STT model first, then fallbacks.
-      for (const model of ["gemini-transcribe-1", "gemini-3.5-transcribe", "gemini-3.5-flash-lite"]) {
+      // Tight per-model timeouts so a stalled upstream STT model never hangs the UI.
+      // Order: fastest reliable accurate model first, with automatic quick failover.
+      const sttChain: Array<{ model: string; timeoutMs: number }> = [
+        { model: "gemini-transcribe-1", timeoutMs: 3800 },
+        { model: "gemini-3.5-transcribe", timeoutMs: 3800 },
+        { model: "gemini-3.5-flash-lite", timeoutMs: 4200 },
+      ];
+      for (const { model, timeoutMs } of sttChain) {
         try {
           const res = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -182,8 +188,10 @@ export async function POST(req: Request) {
                 ],
                 generationConfig: {
                   temperature: 0,
+                  maxOutputTokens: 160,
                 },
               }),
+              signal: AbortSignal.timeout(timeoutMs),
             }
           );
 
