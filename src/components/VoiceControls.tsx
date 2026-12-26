@@ -146,6 +146,10 @@ function clearProgressLoops() {
     window.cancelAnimationFrame(currentRaf);
     currentRaf = null;
   }
+  if (fallbackProgressTimer !== null && typeof window !== "undefined") {
+    window.clearInterval(fallbackProgressTimer);
+    fallbackProgressTimer = null;
+  }
   clearSweepLoop();
 }
 
@@ -235,6 +239,13 @@ export function stopSpeaking() {
     void activeStreamAudioCtx.close().catch(() => {});
     activeStreamAudioCtx = null;
   }
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore
+    }
+  }
   emitSpeechState({ isSpeaking: false, messageId: null, progress: 0 });
   if (prevMsgId) notifyRevealComplete(prevMsgId);
   for (const id of queuedIds) notifyRevealComplete(id);
@@ -265,6 +276,141 @@ function cleanSpeechText(raw: string): string {
 // Slightly brisk, lively speech rate (preserves sweet Aoede pitch!)
 const GENIE_PLAYBACK_RATE = 1.08;
 let activeStreamAudioCtx: AudioContext | null = null;
+let fallbackProgressTimer: number | null = null;
+let lockedBrowserVoiceName: string | null = null;
+
+const CONSISTENT_FEMALE_VOICES: RegExp[] = [
+  /microsoft\s+aria\s+online.*natural/i,
+  /microsoft\s+neerja\s+online.*natural/i,
+  /microsoft\s+ava\s+online.*natural/i,
+  /microsoft\s+jenny\s+online.*natural/i,
+  /microsoft\s+sonia\s+online.*natural/i,
+  /google\s+uk\s+english\s+female/i,
+  /\bsamantha\b/i,
+  /\bava\b/i,
+  /\bkaren\b/i,
+  /\bmoira\b/i,
+  /microsoft\s+neerja/i,
+  /microsoft\s+heera/i,
+  /microsoft\s+zira/i,
+  /microsoft\s+hazel/i,
+];
+const MALE_VOICE_FILTER =
+  /\b(male|david|mark|george|ravi|prabhat|rishi|daniel|alex|guy|ryan|andrew|brian|christopher|eric|roger|steffan|fred)\b/i;
+
+function pickConsistentFemaleVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+
+  if (lockedBrowserVoiceName) {
+    const locked = voices.find((v) => v.name === lockedBrowserVoiceName);
+    if (locked) return locked;
+  }
+
+  const enPool = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
+  const pool = enPool.length ? enPool : voices;
+  for (const pat of CONSISTENT_FEMALE_VOICES) {
+    const match = pool.find((v) => pat.test(v.name) && !MALE_VOICE_FILTER.test(v.name));
+    if (match) {
+      lockedBrowserVoiceName = match.name;
+      return match;
+    }
+  }
+  const nonMale = pool.find((v) => !MALE_VOICE_FILTER.test(v.name)) ?? pool[0] ?? null;
+  if (nonMale) lockedBrowserVoiceName = nonMale.name;
+  return nonMale;
+}
+
+/**
+ * Zero-silence fallback when Gemini TTS free-tier quota returns HTTP 429/503:
+ * speaks every reply using ONE locked neural female browser voice (<100ms start)
+ * and drives the blue L→R text sweep directly from word `onboundary` events.
+ */
+function playConsistentBrowserVoice(
+  clean: string,
+  gen: number,
+  messageId?: string
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (
+      gen !== queueGeneration ||
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window)
+    ) {
+      resolve(false);
+      return;
+    }
+
+    try {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.resume();
+    } catch {
+      // Ignore browser quirks
+    }
+
+    const utter = new SpeechSynthesisUtterance(clean);
+    const voice = pickConsistentFemaleVoice();
+    if (voice) {
+      utter.voice = voice;
+      utter.lang = voice.lang;
+    } else {
+      utter.lang = "en-IN";
+    }
+    utter.rate = 1.04;
+    utter.pitch = 1.03;
+
+    let sawBoundary = false;
+    let settled = false;
+    const estMs = Math.max(1200, clean.length * 56);
+    let startedAt = 0;
+
+    const cleanup = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (fallbackProgressTimer !== null) {
+        window.clearInterval(fallbackProgressTimer);
+        fallbackProgressTimer = null;
+      }
+      if (ok && gen === queueGeneration) {
+        emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: 1 });
+      }
+      resolve(ok);
+    };
+
+    utter.onstart = () => {
+      if (gen !== queueGeneration) {
+        cleanup(false);
+        return;
+      }
+      startedAt = performance.now();
+      emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: 0.01 });
+      fallbackProgressTimer = window.setInterval(() => {
+        if (gen !== queueGeneration || sawBoundary) return;
+        const p = Math.min(0.96, Math.max(0.01, (performance.now() - startedAt) / estMs));
+        emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: p });
+      }, 55);
+    };
+
+    utter.onboundary = (ev) => {
+      if (gen !== queueGeneration) return;
+      sawBoundary = true;
+      if (typeof ev.charIndex === "number" && clean.length > 0) {
+        const p = Math.min(0.99, Math.max(0.02, (ev.charIndex + 4) / clean.length));
+        emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: p });
+      }
+    };
+
+    utter.onend = () => cleanup(true);
+    utter.onerror = () => cleanup(false);
+
+    try {
+      window.speechSynthesis.speak(utter);
+    } catch {
+      cleanup(false);
+    }
+  });
+}
 
 function playAudioUrl(
   url: string,
@@ -525,7 +671,7 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
       return;
     }
 
-    // If cloud TTS was temporarily unavailable on e.g. place_order, still play preloaded Aoede clip!
+    // If cloud TTS quota is cooled down on e.g. place_order, play preloaded Aoede clip first
     if (job.fallbackStaticUrl && gen === queueGeneration) {
       const src = preloadedStaticAudio.get(job.fallbackStaticUrl) || job.fallbackStaticUrl;
       const ok = await playAudioUrl(src, gen, job.messageId);
@@ -535,7 +681,16 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
       }
     }
 
-    // Always run the blue left-to-right text animation smoothly if cloud TTS quota is cooled down!
+    // Zero-silence backup: locked consistent female browser voice synced via word `onboundary`!
+    if (gen === queueGeneration) {
+      const spokeLocally = await playConsistentBrowserVoice(concise, gen, job.messageId);
+      if (spokeLocally) {
+        notifyRevealComplete(job.messageId);
+        return;
+      }
+    }
+
+    // Final safety net if browser has no speech engine at all: run blue L→R reading sweep
     if (job.messageId && gen === queueGeneration) {
       startTextSweep(job.messageId, concise);
       await new Promise((r) => setTimeout(r, 120));
@@ -1282,8 +1437,19 @@ export function VoiceOutputToggle({
     const unsubscribe = subscribeSpeechProgress((state) => {
       setSpeaking(state.isSpeaking);
     });
-    // Pre-fetch studio Aoede welcome & invalid-request WAVs so playback starts in <40ms!
+    // Pre-fetch studio Aoede WAVs & warm browser voices list so fallback voice locks consistently
     preloadStaticAudio();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      pickConsistentFemaleVoice();
+      const onVoices = () => {
+        pickConsistentFemaleVoice();
+      };
+      window.speechSynthesis.addEventListener?.("voiceschanged", onVoices);
+      return () => {
+        unsubscribe();
+        window.speechSynthesis.removeEventListener?.("voiceschanged", onVoices);
+      };
+    }
     return unsubscribe;
   }, []);
 
