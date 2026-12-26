@@ -313,7 +313,8 @@ export function GenieWorkspace({
     }
   }, [messages, voiceOut, user]);
 
-  // Start streaming TTS while chat is STILL generating the rest of the reply (cuts 1–2.5s dead wait!)
+  // Instant scope-guard check during streaming; regular replies wait for `status === "ready"`
+  // so spoken text length & left-to-right word animation stay 100% locked with zero mid-sentence jumps!
   useEffect(() => {
     if (!voiceOut || !user || status !== "streaming" || messages.length === 0) return;
     const last = messages[messages.length - 1];
@@ -333,14 +334,6 @@ export function GenieWorkspace({
         staticUrl: INVALID_AUDIO_PATH,
         messageId: last.id,
       });
-      return;
-    }
-    // Wait until a complete opening sentence/clause arrives (>= 65 chars ending at punctuation)
-    // so Genie speaks the actual reply in parallel with the rest of chat generation!
-    const sentenceMatch = text.match(/^([\s\S]{65,240}?[.!?])(?:\s|$)/);
-    if (sentenceMatch) {
-      lastSpokenIdRef.current = last.id;
-      enqueueSpeech(sentenceMatch[1], { messageId: last.id });
     }
   }, [messages, status, voiceOut, user]);
 
