@@ -6,6 +6,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { Pool } from "pg";
 import { PGlite } from "@electric-sql/pglite";
 import * as schema from "./schema";
+import { getCatalog, invalidateCatalogCache } from "./catalog";
 import {
   DDL_STATEMENTS,
   buildDemoUserRows,
@@ -36,7 +37,10 @@ function createDbState(opts?: { resetLocalPgdata?: boolean }): DbState {
   if (databaseUrl) {
     const pool = new Pool({
       connectionString: databaseUrl,
-      max: 10,
+      // Conservative pool size for serverless platforms paired with Neon -pooler (PgBouncer).
+      max: process.env.VERCEL ? 3 : 10,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 8_000,
       ssl:
         databaseUrl.includes("localhost") || databaseUrl.includes("127.0.0.1")
           ? undefined
@@ -121,11 +125,26 @@ async function loadDataset(): Promise<{
   };
 }
 
-export async function seedDatabase(options?: { reset?: boolean }) {
+export async function seedDatabase(options?: { reset?: boolean; full?: boolean }) {
   const state = getState();
-  for (const stmt of DDL_STATEMENTS) {
-    await state.executeRaw(stmt);
+
+  // Fast path for warm production DBs: one lightweight check skips 25 sequential
+  // DDL statements, chunked dataset inserts, and demo-user loops on cold start.
+  // Explicit `npm run db:seed` / `db:reset` pass `full: true` / `reset: true`.
+  if (!options?.reset && !options?.full) {
+    try {
+      const [{ value: existingCount }] = await state.db
+        .select({ value: count() })
+        .from(schema.restaurants);
+      if (existingCount >= 120) {
+        return;
+      }
+    } catch {
+      // Fresh database (e.g. undefined_table 42P01) — fall through to full DDL + seed.
+    }
   }
+
+  await state.executeRaw(`${DDL_STATEMENTS.join(";\n")};`);
 
   const [{ value: restaurantCount }] = await state.db
     .select({ value: count() })
@@ -196,11 +215,9 @@ export async function seedDatabase(options?: { reset?: boolean }) {
     }
   }
 
-  // Ensure demo users exist
+  // Ensure demo users exist in a single batched insert
   const demoUsers = buildDemoUserRows();
-  for (const user of demoUsers) {
-    await state.db.insert(schema.users).values(user).onConflictDoNothing();
-  }
+  await state.db.insert(schema.users).values(demoUsers).onConflictDoNothing();
 
   // Seed one historical delivered order for Aarav so G2 Preference Memory works immediately
   const existingOrders = await state.db
@@ -210,16 +227,9 @@ export async function seedDatabase(options?: { reset?: boolean }) {
     .limit(1);
 
   if (existingOrders.length === 0) {
-    const [d5] = await state.db
-      .select()
-      .from(schema.dishes)
-      .where(eq(schema.dishes.id, "D0005"))
-      .limit(1);
-    const [d6] = await state.db
-      .select()
-      .from(schema.dishes)
-      .where(eq(schema.dishes.id, "D0006"))
-      .limit(1);
+    const catalog = getCatalog();
+    const d5 = catalog.dishById.get("D0005");
+    const d6 = catalog.dishById.get("D0006");
     if (d5 && d6) {
       const orderId = "ORD-SEED-001";
       const placedAt = new Date(Date.now() - 1000 * 60 * 60 * 48);
@@ -346,4 +356,5 @@ export async function getDb(): Promise<TwiggyDb> {
  */
 export function resetDbSingletonForTests() {
   globalForDb.__twiggyDbState = undefined;
+  invalidateCatalogCache();
 }

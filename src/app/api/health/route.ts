@@ -10,12 +10,11 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const db = await getDb();
-    const [{ value: restaurantCount }] = await db
-      .select({ value: count() })
-      .from(restaurants);
-    const [{ value: dishCount }] = await db
-      .select({ value: count() })
-      .from(dishes);
+    const [[{ value: restaurantCount }], [{ value: dishCount }]] =
+      await Promise.all([
+        db.select({ value: count() }).from(restaurants),
+        db.select({ value: count() }).from(dishes),
+      ]);
 
     const provider = resolveLlmProvider();
 

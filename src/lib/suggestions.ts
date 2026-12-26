@@ -60,15 +60,14 @@ export async function getWeatherContext(city: City): Promise<WeatherContext> {
   let weather = cached && cached.expiresAt > Date.now() ? cached.data : null;
 
   if (!weather && process.env.DISABLE_LIVE_WEATHER !== "true") {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 700);
     try {
       const coords = DEFAULT_CITY_COORDS[city];
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 1800);
       const res = await fetch(
         `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lng}&current=temperature_2m,weather_code&timezone=Asia%2FKolkata`,
         { signal: controller.signal, cache: "no-store" }
       );
-      clearTimeout(timeout);
       if (res.ok) {
         const json = (await res.json()) as {
           current?: { temperature_2m?: number; weather_code?: number };
@@ -92,6 +91,8 @@ export async function getWeatherContext(city: City): Promise<WeatherContext> {
       }
     } catch {
       // Fallback cleanly below
+    } finally {
+      clearTimeout(timeout);
     }
   }
 

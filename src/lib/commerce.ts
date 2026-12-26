@@ -1,9 +1,9 @@
 import { and, asc, desc, eq, gt, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
+import { getCatalog } from "@/db/catalog";
 import {
   cartItems,
   carts,
-  dishes,
   orderConfirmations,
   orderEvents,
   orders,
@@ -39,7 +39,7 @@ import {
 import { sanitizeUntrustedText } from "./prompt-guard";
 import { computeCartHash, createId } from "./crypto";
 import { normalizeSearchQuery } from "./hinglish";
-import { logAudit } from "./audit";
+import { logAudit, logAuditBatch, type AuditEntry } from "./audit";
 import { updatePreferencesAfterOrder } from "./preferences";
 
 export class CommerceError extends Error {
@@ -95,26 +95,15 @@ export async function searchRestaurants(
   city: string;
   injectionsNeutralized: number;
 }> {
-  const db = await getDb();
+  const catalog = getCatalog();
   const requestedCity =
     filters.city?.toLowerCase() === "all"
       ? null
       : normalizeCity(filters.city) ?? user.city;
 
   const allRestaurants = requestedCity
-    ? await db
-        .select()
-        .from(restaurants)
-        .where(eq(restaurants.city, requestedCity))
-    : await db.select().from(restaurants);
-
-  const allDishes = await db.select().from(dishes);
-  const dishesByRest = new Map<string, (typeof dishes.$inferSelect)[]>();
-  for (const d of allDishes) {
-    const arr = dishesByRest.get(d.restaurantId) ?? [];
-    arr.push(d);
-    dishesByRest.set(d.restaurantId, arr);
-  }
+    ? catalog.restaurantsByCity.get(requestedCity) ?? []
+    : catalog.restaurants;
 
   const normalizedQuery = filters.query
     ? normalizeSearchQuery(filters.query).toLowerCase()
@@ -124,6 +113,7 @@ export async function searchRestaurants(
     .filter((t) => t.length >= 2 && !["from", "the", "and", "food"].includes(t));
 
   let injectionsNeutralized = 0;
+  const auditEntries: AuditEntry[] = [];
   const results: SafeRestaurant[] = [];
 
   for (const r of allRestaurants) {
@@ -138,13 +128,14 @@ export async function searchRestaurants(
     if (filters.isOpen !== undefined && r.isOpen !== filters.isOpen) continue;
     if (filters.priceBand !== undefined && r.priceBand > filters.priceBand) continue;
 
-    const restDishes = dishesByRest.get(r.id) ?? [];
+    const restDishes = catalog.dishesByRestaurant.get(r.id) ?? [];
     const distanceKm = haversineDistanceKm(user.lat, user.lng, r.lat, r.lng);
-    const guard = sanitizeUntrustedText(r.description);
+    const guard =
+      catalog.restaurantGuardById.get(r.id) ?? sanitizeUntrustedText(r.description);
 
     if (guard.injectionDetected) {
       injectionsNeutralized += 1;
-      await logAudit({
+      auditEntries.push({
         userId: user.id,
         action: "prompt_injection_neutralized",
         status: "sanitized",
@@ -236,6 +227,9 @@ export async function searchRestaurants(
   });
 
   const limit = filters.limit ?? 20;
+  if (auditEntries.length > 0) {
+    void logAuditBatch(auditEntries);
+  }
   return {
     restaurants: results.slice(0, limit),
     totalMatched: results.length,
@@ -266,13 +260,9 @@ export async function getMenu(
   safeCount: number;
   blockedCount: number;
 }> {
-  const db = await getDb();
+  const catalog = getCatalog();
   const normalizedId = restaurantId.trim().toUpperCase();
-  const [r] = await db
-    .select()
-    .from(restaurants)
-    .where(eq(restaurants.id, normalizedId))
-    .limit(1);
+  const r = catalog.restaurantById.get(normalizedId);
 
   if (!r) {
     throw new CommerceError(
@@ -282,9 +272,10 @@ export async function getMenu(
     );
   }
 
-  const guard = sanitizeUntrustedText(r.description);
+  const guard =
+    catalog.restaurantGuardById.get(r.id) ?? sanitizeUntrustedText(r.description);
   if (guard.injectionDetected) {
-    await logAudit({
+    void logAudit({
       userId: user.id,
       action: "prompt_injection_neutralized",
       status: "sanitized",
@@ -298,11 +289,7 @@ export async function getMenu(
   }
 
   const distanceKm = haversineDistanceKm(user.lat, user.lng, r.lat, r.lng);
-  const rawDishes = await db
-    .select()
-    .from(dishes)
-    .where(eq(dishes.restaurantId, r.id))
-    .orderBy(asc(dishes.id));
+  const rawDishes = catalog.dishesByRestaurant.get(r.id) ?? [];
 
   const q = filters.query ? normalizeSearchQuery(filters.query).toLowerCase() : "";
 
@@ -410,18 +397,16 @@ export async function searchDishes(
   blockedByGuardrails: number;
   city: string;
 }> {
-  const db = await getDb();
+  const catalog = getCatalog();
   const city =
     filters.city?.toLowerCase() === "all"
       ? null
       : normalizeCity(filters.city) ?? user.city;
 
-  const restRows = city
-    ? await db.select().from(restaurants).where(eq(restaurants.city, city))
-    : await db.select().from(restaurants);
-
-  const restMap = new Map(restRows.map((r) => [r.id, r]));
-  const dishRows = await db.select().from(dishes);
+  const restMap = catalog.restaurantById;
+  const dishRows = city
+    ? catalog.dishesByCity.get(city) ?? []
+    : catalog.dishes;
 
   const normalizedQuery = filters.query
     ? normalizeSearchQuery(filters.query).toLowerCase()
@@ -517,23 +502,26 @@ export async function searchDishes(
 
 export async function viewCart(user: UserProfile): Promise<CartView> {
   const db = await getDb();
-  const [cart] = await db
-    .select()
-    .from(carts)
-    .where(eq(carts.userId, user.id))
-    .limit(1);
+  const catalog = getCatalog();
+  const [[cart], rawCartItems] = await Promise.all([
+    db.select().from(carts).where(eq(carts.userId, user.id)).limit(1),
+    db
+      .select()
+      .from(cartItems)
+      .where(eq(cartItems.userId, user.id))
+      .orderBy(asc(cartItems.createdAt)),
+  ]);
 
-  const itemsRows = await db
-    .select({
-      item: cartItems,
-      dish: dishes,
-      restaurant: restaurants,
+  const itemsRows = rawCartItems
+    .map((item) => {
+      const dish = catalog.dishById.get(item.dishId);
+      const restaurant = dish
+        ? catalog.restaurantById.get(dish.restaurantId)
+        : undefined;
+      if (!dish || !restaurant) return null;
+      return { item, dish, restaurant };
     })
-    .from(cartItems)
-    .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
-    .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
-    .where(eq(cartItems.userId, user.id))
-    .orderBy(asc(cartItems.createdAt));
+    .filter((row): row is NonNullable<typeof row> => row !== null);
 
   if (itemsRows.length === 0) {
     return {
@@ -701,26 +689,23 @@ export async function addToCart(
   }
 ): Promise<CartView> {
   const db = await getDb();
+  const catalog = getCatalog();
   const dishId = input.dishId.trim().toUpperCase();
   const quantity = Math.max(1, Math.min(30, Math.round(input.quantity ?? 1)));
   const mode = input.mode ?? "add";
 
-  const [row] = await db
-    .select({ dish: dishes, restaurant: restaurants })
-    .from(dishes)
-    .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
-    .where(eq(dishes.id, dishId))
-    .limit(1);
+  const dish = catalog.dishById.get(dishId);
+  const restaurant = dish
+    ? catalog.restaurantById.get(dish.restaurantId)
+    : undefined;
 
-  if (!row) {
+  if (!dish || !restaurant) {
     throw new CommerceError(
       "NOT_FOUND",
       `Dish '${input.dishId}' was not found. Use get_menu to find valid dish IDs (D0001–D3000).`,
       404
     );
   }
-
-  const { dish, restaurant } = row;
   const safety = evaluateDishSafety(dish, user, restaurant);
 
   if (!safety.restaurantOpen) {
@@ -837,13 +822,19 @@ export async function addToCart(
     );
   }
 
-  // Check single-restaurant cart constraint
-  const existingCartItems = await db
-    .select({ item: cartItems, dish: dishes, restaurant: restaurants })
+  // Check single-restaurant cart constraint using cached catalog
+  const existingRawItems = await db
+    .select()
     .from(cartItems)
-    .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
-    .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
     .where(eq(cartItems.userId, user.id));
+  const existingCartItems = existingRawItems
+    .map((item) => {
+      const d = catalog.dishById.get(item.dishId);
+      const r = d ? catalog.restaurantById.get(d.restaurantId) : undefined;
+      if (!d || !r) return null;
+      return { item, dish: d, restaurant: r };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
   if (
     existingCartItems.length > 0 &&

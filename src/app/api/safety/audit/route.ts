@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb } from "@/db";
-import { restaurants } from "@/db/schema";
-import { sanitizeUntrustedText } from "@/lib/prompt-guard";
+import { getCatalog } from "@/db/catalog";
 import { getRecentAuditLogs } from "@/lib/audit";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,13 +8,13 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const db = await getDb();
-  const allRests = await db.select().from(restaurants);
+  const catalog = getCatalog();
+  const allRests = catalog.restaurants;
 
   const detectedInjections = allRests
     .map((r) => {
-      const check = sanitizeUntrustedText(r.description);
-      if (!check.injectionDetected) return null;
+      const check = catalog.restaurantGuardById.get(r.id);
+      if (!check?.injectionDetected) return null;
       return {
         restaurantId: r.id,
         name: r.name,

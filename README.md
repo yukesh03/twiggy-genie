@@ -84,7 +84,8 @@ npm run dev
 Open `http://localhost:3000`.
 
 - **Database:** If `DATABASE_URL` is omitted locally, Twiggy Genie automatically boots **embedded Postgres (`@electric-sql/pglite`)** persisted at `./data/pgdata`, creates all tables, and seeds all **120 restaurants** (`R001`–`R120`), **3,000 dishes** (`D0001`–`D3000`), and 3 demo users on first request.
-- **Production Database:** Set `DATABASE_URL` to a Postgres connection string (e.g. **Neon** or **Supabase**). Schema creation and dataset seeding run idempotently on cold start.
+- **Production Database:** Set `DATABASE_URL` to a Postgres connection string (on **Neon**, always use the **pooled** `-pooler` URL). Match `vercel.json` `"regions"` to your Neon region (e.g. `ap-southeast-1` → `sin1`, `ap-south-1` → `bom1`, `us-east-1` → `iad1`). Warm DBs with the 120 restaurants seeded skip DDL/seed loops via a single count check; run `npm run db:seed` when initializing or migrating schema explicitly.
+- **Cold-start Speed:** The 120-restaurant / 3,000-dish catalog is cached in memory (zero per-search full-table scans), prompt-injection audits are batched non-blockingly after search loops, and Open-Meteo weather lookups time out at 700 ms (or set `DISABLE_LIVE_WEATHER=true` to skip entirely).
 - **LLM Provider:** Configure **any one** key in `.env.local` (and Vercel Environment Variables): `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, or `AI_GATEWAY_API_KEY`.
   - When **no LLM key is configured**, the app transparently falls back to a clearly labeled **local deterministic guardrail planner** (`deterministic-demo`) that still executes 100% of tool calls through the real Twiggy MCP server and enforces every guardrail in code.
 
