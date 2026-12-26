@@ -146,14 +146,6 @@ function clearProgressLoops() {
     window.cancelAnimationFrame(currentRaf);
     currentRaf = null;
   }
-  if (fallbackProgressTimer !== null && typeof window !== "undefined") {
-    window.clearInterval(fallbackProgressTimer);
-    fallbackProgressTimer = null;
-  }
-  if (fallbackWatchdogTimer !== null && typeof window !== "undefined") {
-    window.clearTimeout(fallbackWatchdogTimer);
-    fallbackWatchdogTimer = null;
-  }
   clearSweepLoop();
 }
 
@@ -249,13 +241,6 @@ export function stopSpeaking() {
     void activeStreamAudioCtx.close().catch(() => {});
     activeStreamAudioCtx = null;
   }
-  if (typeof window !== "undefined" && "speechSynthesis" in window) {
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      // Ignore
-    }
-  }
   emitSpeechState({ isSpeaking: false, messageId: null, progress: 0 });
   if (prevMsgId) notifyRevealComplete(prevMsgId);
   for (const id of queuedIds) notifyRevealComplete(id);
@@ -283,216 +268,16 @@ function cleanSpeechText(raw: string): string {
     .slice(0, 320);
 }
 
-// Slightly brisk, lively speech rate (preserves sweet Aoede pitch!)
+// Slightly brisk, lively speech rate (preserves exact sweet Aoede voice timbre!)
 const GENIE_PLAYBACK_RATE = 1.08;
 let activeStreamAudioCtx: AudioContext | null = null;
-let fallbackProgressTimer: number | null = null;
-let fallbackWatchdogTimer: number | null = null;
-let lockedBrowserVoiceName: string | null = null;
-// Avoid ping-ponging between Aoede static WAVs and browser voice when Gemini hits 10/day RPD
-let cloudTtsCooldownUntil = 0;
-let currentVoiceMode: "aoede" | "backup" = "aoede";
-const voiceModeListeners = new Set<(mode: "aoede" | "backup") => void>();
+let cloudQuotaHit = false;
+const voiceQuotaListeners = new Set<(hit: boolean) => void>();
 
-function setVoiceMode(mode: "aoede" | "backup") {
-  if (currentVoiceMode === mode) return;
-  currentVoiceMode = mode;
-  for (const cb of voiceModeListeners) cb(mode);
-}
-
-const CONSISTENT_FEMALE_VOICES: RegExp[] = [
-  /microsoft\s+aria\s+online.*natural/i,
-  /microsoft\s+neerja\s+online.*natural/i,
-  /microsoft\s+ava\s+online.*natural/i,
-  /microsoft\s+jenny\s+online.*natural/i,
-  /microsoft\s+sonia\s+online.*natural/i,
-  /google\s+uk\s+english\s+female/i,
-  /\bsamantha\b/i,
-  /\bava\b/i,
-  /\bkaren\b/i,
-  /\bmoira\b/i,
-  /microsoft\s+neerja/i,
-  /microsoft\s+heera/i,
-  /microsoft\s+zira/i,
-  /microsoft\s+hazel/i,
-];
-const MALE_VOICE_FILTER =
-  /\b(male|david|mark|george|ravi|prabhat|rishi|daniel|alex|guy|ryan|andrew|brian|christopher|eric|roger|steffan|fred)\b/i;
-
-function pickConsistentFemaleVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-
-  if (lockedBrowserVoiceName) {
-    const locked = voices.find((v) => v.name === lockedBrowserVoiceName);
-    if (locked) return locked;
-  }
-
-  const enPool = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
-  const pool = enPool.length ? enPool : voices;
-  for (const pat of CONSISTENT_FEMALE_VOICES) {
-    const match = pool.find((v) => pat.test(v.name) && !MALE_VOICE_FILTER.test(v.name));
-    if (match) {
-      lockedBrowserVoiceName = match.name;
-      return match;
-    }
-  }
-  const nonMale = pool.find((v) => !MALE_VOICE_FILTER.test(v.name)) ?? pool[0] ?? null;
-  if (nonMale) lockedBrowserVoiceName = nonMale.name;
-  return nonMale;
-}
-
-/**
- * Zero-silence fallback when Gemini TTS daily free-tier quota (10/day/model) hits HTTP 429:
- * - Waits 55ms after cancel() to dodge Windows Chromium's stuck-utterance bug
- * - Drives a smooth monotonic 60fps progress clock (nudged forward by `onboundary`, never backward!)
- * - Enforces a guaranteed watchdog timeout so the text animation can NEVER freeze mid-word.
- */
-function playConsistentBrowserVoice(
-  clean: string,
-  gen: number,
-  messageId?: string
-): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (
-      gen !== queueGeneration ||
-      typeof window === "undefined" ||
-      !("speechSynthesis" in window)
-    ) {
-      resolve(false);
-      return;
-    }
-
-    const wasBusy =
-      window.speechSynthesis.speaking || window.speechSynthesis.pending;
-    if (wasBusy) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore
-      }
-    }
-
-    let settled = false;
-    let rafId = 0;
-    let maxProgress = 0.01;
-    const estMs = Math.max(1400, clean.length * 58);
-
-    const cleanup = (ok: boolean) => {
-      if (settled) return;
-      settled = true;
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      if (fallbackProgressTimer !== null) {
-        window.clearInterval(fallbackProgressTimer);
-        fallbackProgressTimer = null;
-      }
-      if (fallbackWatchdogTimer !== null) {
-        window.clearTimeout(fallbackWatchdogTimer);
-        fallbackWatchdogTimer = null;
-      }
-      if (ok && gen === queueGeneration) {
-        emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: 1 });
-      }
-      resolve(ok);
-    };
-
-    const startClock = () => {
-      const startedAt = performance.now();
-      const step = (now: number) => {
-        if (settled || gen !== queueGeneration) return;
-        const timed = Math.min(0.98, Math.max(0.01, (now - startedAt) / estMs));
-        if (timed > maxProgress) maxProgress = timed;
-        emitSpeechState({
-          isSpeaking: true,
-          messageId: messageId ?? null,
-          progress: maxProgress,
-        });
-        rafId = window.requestAnimationFrame(step);
-      };
-      rafId = window.requestAnimationFrame(step);
-    };
-
-    const dispatchSpeak = () => {
-      if (settled || gen !== queueGeneration) return;
-      try {
-        window.speechSynthesis.resume();
-      } catch {
-        // Ignore
-      }
-
-      const utter = new SpeechSynthesisUtterance(clean);
-      const voice = pickConsistentFemaleVoice();
-      if (voice) {
-        utter.voice = voice;
-        utter.lang = voice.lang;
-      } else {
-        utter.lang = "en-IN";
-      }
-      utter.rate = 1.04;
-      utter.pitch = 1.02;
-
-      let clockStarted = false;
-      const dispatchedAt = performance.now();
-      utter.onstart = () => {
-        if (gen !== queueGeneration) {
-          cleanup(false);
-          return;
-        }
-        if (!clockStarted) {
-          clockStarted = true;
-          startClock();
-        }
-      };
-
-      utter.onboundary = (ev) => {
-        if (settled || gen !== queueGeneration) return;
-        if (!clockStarted) {
-          clockStarted = true;
-          startClock();
-        }
-        if (typeof ev.charIndex === "number" && clean.length > 0) {
-          const boundProg = Math.min(0.98, (ev.charIndex + 4) / clean.length);
-          if (boundProg > maxProgress) maxProgress = boundProg;
-        }
-      };
-
-      // If browser finishes suspiciously fast (<300ms without ever speaking), fall back to full visual sweep!
-      utter.onend = () => {
-        const elapsed = performance.now() - dispatchedAt;
-        cleanup(elapsed >= 300 || clockStarted);
-      };
-      utter.onerror = () => cleanup(false);
-
-      // Watchdog ensures text reveal completes smoothly even if Chromium drops onend
-      fallbackWatchdogTimer = window.setTimeout(() => {
-        cleanup(true);
-      }, estMs + 1400);
-
-      // If browser delays `onstart` >300ms, kick off smooth sweep anyway so text never stalls
-      fallbackProgressTimer = window.setInterval(() => {
-        if (!clockStarted && gen === queueGeneration) {
-          clockStarted = true;
-          startClock();
-        }
-      }, 320);
-
-      try {
-        window.speechSynthesis.speak(utter);
-      } catch {
-        cleanup(false);
-      }
-    };
-
-    if (wasBusy) {
-      window.setTimeout(dispatchSpeak, 60);
-    } else {
-      dispatchSpeak();
-    }
-  });
+function setCloudQuotaHit(hit: boolean) {
+  if (cloudQuotaHit === hit) return;
+  cloudQuotaHit = hit;
+  for (const cb of voiceQuotaListeners) cb(hit);
 }
 
 function playAudioUrl(
@@ -719,65 +504,54 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
   if (gen !== queueGeneration) return;
   currentJobMessageId = job.messageId ?? null;
 
-  const clean = cleanSpeechText(job.text);
-  const concise = trimToNaturalLength(clean, 240);
-  const cloudCooledDown = Date.now() < cloudTtsCooldownUntil;
-
-  // 1. Instant studio Aoede WAVs (only when session isn't already locked to backup voice!)
-  if (job.staticUrl && !cloudCooledDown) {
+  // 1. Pre-generated studio Aoede WAVs (welcome, invalid request, order placed) — ALWAYS pure Aoede!
+  if (job.staticUrl) {
     const src = preloadedStaticAudio.get(job.staticUrl) || job.staticUrl;
     const ok = await playAudioUrl(src, gen, job.messageId);
     if (ok || gen !== queueGeneration) {
-      if (ok) {
-        setVoiceMode("aoede");
-        notifyRevealComplete(job.messageId);
-      }
+      if (ok) notifyRevealComplete(job.messageId);
       currentJobMessageId = null;
       return;
     }
   }
 
+  const clean = cleanSpeechText(job.text);
+  const concise = trimToNaturalLength(clean, 240);
   if (!concise) {
     notifyRevealComplete(job.messageId);
     currentJobMessageId = null;
     return;
   }
 
-  // 2. Progressive streaming Aoede TTS (skip instantly while Gemini daily quota is cooled down)
-  if (!cloudCooledDown) {
-    const ac = new AbortController();
-    currentAbort = ac;
-    try {
-      const streamedOk = await streamAoedeSpeech(concise, gen, job.messageId, ac.signal);
-      if (streamedOk) {
-        setVoiceMode("aoede");
-        notifyRevealComplete(job.messageId);
-        return;
-      }
-      // Remember quota exhaustion for 10 min so the entire session stays on ONE consistent voice
-      cloudTtsCooldownUntil = Date.now() + 10 * 60_000;
-      setVoiceMode("backup");
-    } finally {
-      if (currentAbort === ac) currentAbort = null;
-    }
-  }
-
-  // 3. Consistent locked neural female voice for every chat while Gemini daily TTS quota resets
+  // 2. Dynamic replies strictly locked to Gemini `Aoede` (NO browser/OS voice substitution!)
+  const ac = new AbortController();
+  currentAbort = ac;
   try {
-    if (gen === queueGeneration) {
-      const spokeLocally = await playConsistentBrowserVoice(concise, gen, job.messageId);
-      if (spokeLocally) {
+    const streamedOk = await streamAoedeSpeech(concise, gen, job.messageId, ac.signal);
+    if (streamedOk) {
+      setCloudQuotaHit(false);
+      notifyRevealComplete(job.messageId);
+      return;
+    }
+    setCloudQuotaHit(true);
+
+    // On e.g. place_order while daily quota is reached, still play preloaded studio Aoede clip
+    if (job.fallbackStaticUrl && gen === queueGeneration) {
+      const src = preloadedStaticAudio.get(job.fallbackStaticUrl) || job.fallbackStaticUrl;
+      const ok = await playAudioUrl(src, gen, job.messageId);
+      if (ok) {
         notifyRevealComplete(job.messageId);
         return;
       }
     }
 
-    // Final safety net if browser has no speech engine at all: run blue L→R reading sweep
+    // Never substitute another voice — run crisp left-to-right blue text sweep until Aoede quota resets!
     if (job.messageId && gen === queueGeneration) {
       startTextSweep(job.messageId, concise);
       await new Promise((r) => setTimeout(r, 120));
     }
   } finally {
+    if (currentAbort === ac) currentAbort = null;
     if (currentJobMessageId === (job.messageId ?? null)) currentJobMessageId = null;
   }
 }
@@ -1513,30 +1287,18 @@ export function VoiceOutputToggle({
   onToggle: () => void;
 }) {
   const [speaking, setSpeaking] = useState(false);
-  const [voiceMode, setLocalVoiceMode] = useState<"aoede" | "backup">(currentVoiceMode);
+  const [quotaHit, setQuotaHit] = useState(cloudQuotaHit);
 
   useEffect(() => {
-    const unsubMode = (m: "aoede" | "backup") => setLocalVoiceMode(m);
-    voiceModeListeners.add(unsubMode);
+    const unsubQuota = (hit: boolean) => setQuotaHit(hit);
+    voiceQuotaListeners.add(unsubQuota);
     const unsubscribe = subscribeSpeechProgress((state) => {
       setSpeaking(state.isSpeaking);
     });
-    // Pre-fetch studio Aoede WAVs & warm browser voices list so fallback voice locks consistently
+    // Pre-fetch studio Aoede WAVs (welcome, invalid request, order placed)
     preloadStaticAudio();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      pickConsistentFemaleVoice();
-      const onVoices = () => {
-        pickConsistentFemaleVoice();
-      };
-      window.speechSynthesis.addEventListener?.("voiceschanged", onVoices);
-      return () => {
-        voiceModeListeners.delete(unsubMode);
-        unsubscribe();
-        window.speechSynthesis.removeEventListener?.("voiceschanged", onVoices);
-      };
-    }
     return () => {
-      voiceModeListeners.delete(unsubMode);
+      voiceQuotaListeners.delete(unsubQuota);
       unsubscribe();
     };
   }, []);
@@ -1557,10 +1319,10 @@ export function VoiceOutputToggle({
       onClick={handleClick}
       title={
         enabled
-          ? voiceMode === "backup"
-            ? "Mute Genie voice (using consistent backup voice while Gemini daily TTS quota resets)"
+          ? quotaHit
+            ? "Genie voice on · Aoede (Gemini daily free-tier TTS limit reached — dynamic replies sweep silently until reset)"
             : "Mute Genie voice (Aoede)"
-          : "Turn on Genie voice"
+          : "Turn on Genie voice (Aoede)"
       }
       aria-label={enabled ? "Mute Genie voice" : "Enable Genie voice"}
       className={cn(
