@@ -16,13 +16,13 @@ function wrapWords(text: string, cursor: RevealCursor | null): React.ReactNode {
     if (!chunk) return null;
     if (/^\s+$/.test(chunk)) return chunk;
     const wordPos = cursor.index / cursor.total;
-    const activeWindow = Math.max(0.06, 2.2 / cursor.total);
+    const activeWindow = Math.max(0.08, 3.2 / cursor.total);
     cursor.index += 1;
     const isActive =
       cursor.progress > 0 &&
-      wordPos <= cursor.progress + 0.01 &&
+      wordPos <= cursor.progress + 0.015 &&
       wordPos >= cursor.progress - activeWindow;
-    const isSpoken = wordPos <= cursor.progress + 0.01;
+    const isSpoken = wordPos <= cursor.progress + 0.015;
     return (
       <span
         key={i}

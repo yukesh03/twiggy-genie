@@ -55,6 +55,7 @@ import {
   VoiceOutputToggle,
   enqueueSpeech,
   preloadStaticAudio,
+  startTextSweep,
   subscribeSpeechProgress,
   unlockAudioPlayback,
   type SpeechProgressState,
@@ -284,11 +285,11 @@ export function GenieWorkspace({
     }
   }, [messages, voiceOut, user]);
 
-  // Reconcile cart once a turn completes & speak the EXACT text below cards/preview/orders in sync!
+  // Reconcile cart once a turn completes & run synced blue L→R animation (with voice when ON!)
   useEffect(() => {
     if (status === "ready" && user) {
       void refreshCart();
-      if (voiceOut && messages.length > 0) {
+      if (messages.length > 0) {
         const last = messages[messages.length - 1];
         if (last.role === "assistant" && last.id !== lastSpokenIdRef.current) {
           lastSpokenIdRef.current = last.id;
@@ -309,6 +310,12 @@ export function GenieWorkspace({
             .map((p) => p.text)
             .join(" ")
             .trim();
+
+          if (!voiceOut) {
+            // Voice muted: still play the crisp left-to-right blue text wave on every Genie reply!
+            if (text) startTextSweep(last.id, text);
+            return;
+          }
 
           // Always speak the ACTUAL text shown below the dish cards / preview / order receipt
           // so the left-to-right blue text highlight and Aoede voice announce word-for-word in sync!
@@ -367,7 +374,7 @@ export function GenieWorkspace({
       top: scrollRef.current.scrollHeight,
       behavior: "smooth",
     });
-  }, [messages, status]);
+  }, [messages, status, speechState.messageId]);
 
   const handleDemoLogin = async (preset: DemoPreset) => {
     setDemoLoadingEmail(preset.email);
@@ -801,12 +808,22 @@ export function GenieWorkspace({
                           ) : (
                             <div
                               key={idx}
-                              className="rounded-2xl border border-border bg-white px-4 py-3"
+                              className="relative overflow-hidden rounded-2xl border border-border bg-white px-4 py-3"
                             >
+                              {speechState.messageId === message.id &&
+                                speechState.progress > 0 &&
+                                speechState.progress < 0.99 && (
+                                  <div
+                                    aria-hidden="true"
+                                    className="speech-wave-bar absolute left-0 top-0"
+                                    style={{
+                                      width: `${Math.min(100, Math.round(speechState.progress * 100))}%`,
+                                    }}
+                                  />
+                                )}
                               <MarkdownText
                                 content={part.text}
                                 speakingProgress={
-                                  speechState.isSpeaking &&
                                   speechState.messageId === message.id
                                     ? speechState.progress
                                     : null

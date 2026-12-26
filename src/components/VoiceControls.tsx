@@ -46,6 +46,8 @@ let audioUnlocked = false;
 let currentBlobUrl: string | null = null;
 let currentAbort: AbortController | null = null;
 let currentRaf: number | null = null;
+let sweepRaf: number | null = null;
+let sweepToken = 0;
 const preloadedStaticAudio = new Map<string, string>();
 const speechListeners = new Set<(state: SpeechProgressState) => void>();
 let currentSpeechState: SpeechProgressState = {
@@ -115,11 +117,57 @@ export function subscribeSpeechProgress(
   };
 }
 
+function clearSweepLoop() {
+  sweepToken += 1;
+  if (sweepRaf !== null && typeof window !== "undefined") {
+    window.cancelAnimationFrame(sweepRaf);
+    sweepRaf = null;
+  }
+}
+
 function clearProgressLoops() {
   if (currentRaf !== null && typeof window !== "undefined") {
     window.cancelAnimationFrame(currentRaf);
     currentRaf = null;
   }
+  clearSweepLoop();
+}
+
+/**
+ * Runs a crisp 60fps left-to-right blue text reveal sweep synchronized to reading pace.
+ * Automatically yields immediately if real `Aoede` audio starts playing on the same turn.
+ */
+export function startTextSweep(messageId: string, rawText: string) {
+  if (typeof window === "undefined" || !messageId) return;
+  const clean = cleanSpeechText(rawText);
+  if (!clean) return;
+  clearSweepLoop();
+  const token = sweepToken;
+  const words = clean.split(/\s+/).filter(Boolean).length;
+  // Adaptive reading sweep: crisp 1.4s–3.6s so short and long replies feel lively and natural
+  const durationMs = Math.max(1400, Math.min(3600, words * 95));
+  const startedAt = performance.now();
+
+  const step = (now: number) => {
+    if (token !== sweepToken) return;
+    const progress = Math.min(1, Math.max(0.01, (now - startedAt) / durationMs));
+    emitSpeechState({
+      isSpeaking: isProcessingQueue,
+      messageId,
+      progress,
+    });
+    if (progress < 1) {
+      sweepRaf = window.requestAnimationFrame(step);
+    } else {
+      sweepRaf = null;
+      emitSpeechState({
+        isSpeaking: isProcessingQueue,
+        messageId: null,
+        progress: 0,
+      });
+    }
+  };
+  sweepRaf = window.requestAnimationFrame(step);
 }
 
 async function preloadSingleAsset(url: string) {
@@ -318,7 +366,15 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
     // If cloud TTS was temporarily unavailable on e.g. place_order, still play preloaded Aoede clip!
     if (job.fallbackStaticUrl && gen === queueGeneration) {
       const src = preloadedStaticAudio.get(job.fallbackStaticUrl) || job.fallbackStaticUrl;
-      await playAudioUrl(src, gen, job.messageId);
+      const ok = await playAudioUrl(src, gen, job.messageId);
+      if (ok) return;
+    }
+
+    // Always run the blue left-to-right text animation even if cloud TTS quota is temporarily exhausted!
+    if (job.messageId && gen === queueGeneration) {
+      startTextSweep(job.messageId, concise);
+      // Wait briefly while the sweep starts smoothly before draining queue
+      await new Promise((r) => setTimeout(r, 120));
     }
   } finally {
     if (currentAbort === ac) currentAbort = null;
@@ -339,9 +395,17 @@ async function drainQueue() {
     }
   } finally {
     if (gen === queueGeneration) {
-      clearProgressLoops();
+      if (currentRaf !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(currentRaf);
+        currentRaf = null;
+      }
       isProcessingQueue = false;
-      emitSpeechState({ isSpeaking: false, messageId: null, progress: 0 });
+      // Preserve an active visual text sweep if fallback sweep is currently running
+      if (sweepRaf === null) {
+        emitSpeechState({ isSpeaking: false, messageId: null, progress: 0 });
+      } else {
+        emitSpeechState({ ...currentSpeechState, isSpeaking: false });
+      }
     }
   }
 }

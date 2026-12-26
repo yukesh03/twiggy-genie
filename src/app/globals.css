@@ -1468,19 +1468,33 @@ main > div > section > div.rounded-2xl.bg-white {
   }
 }
 
-/* Simultaneous left-to-right Genie speech text reveal (2x snappy speed) */
+/* Simultaneous left-to-right Genie speech text reveal with blue wave effect */
 .speech-word {
-  transition: opacity 0.07s ease-out, color 0.08s ease-out;
+  display: inline;
+  border-radius: 4px;
+  transition:
+    opacity 0.08s ease-out,
+    color 0.09s ease-out,
+    background-color 0.09s ease-out,
+    box-shadow 0.09s ease-out;
 }
 .speech-word-spoken {
   opacity: 1;
 }
 .speech-word-active {
   opacity: 1;
-  color: var(--color-spice);
+  color: var(--color-spice-dark);
+  background: linear-gradient(90deg, rgba(9, 89, 236, 0.18), rgba(32, 120, 255, 0.09));
+  box-shadow: 0 0 0 1px rgba(9, 89, 236, 0.14);
 }
 .speech-word-upcoming {
-  opacity: 0.28;
+  opacity: 0.24;
+}
+.speech-wave-bar {
+  height: 2px;
+  background: linear-gradient(90deg, #0959ec 0%, #2078ff 72%, #baff32 100%);
+  border-radius: 999px;
+  transition: width 0.07s linear;
 }
 
 /* Swiggy/Zomato-style animated live order tracker */
