@@ -14,6 +14,7 @@ const ttsSchema = z.object({
 
 // Single locked Deepgram Aura-2 female voice across the entire Genie app (matches public/audio/*.mp3!)
 const DEFAULT_DEEPGRAM_VOICE = process.env.DEEPGRAM_VOICE?.trim() || "aura-2-thalia-en";
+const DEFAULT_DEEPGRAM_SPEED = "1.15";
 
 // Bounded in-memory cache so common phrases & repeats return in <15ms.
 const audioCache = new Map<string, { buf: Buffer; mime: string }>();
@@ -37,11 +38,14 @@ function formatForSweetSpeech(raw: string): string {
     .replace(/[*_`>#|]+/g, " ")
     .replace(/[•·]/g, ", ")
     .replace(/[\u{1F300}-\u{1FAFF}]/gu, "")
+    .replace(/\b(\d+)\.\s+/g, ", ")
+    .replace(/\s+[-—–]\s+/g, ", ")
     .replace(/\(\s*\)/g, "")
     .replace(/\s+/g, " ")
     .replace(/\s+([.,!?])/g, "$1")
+    .replace(/,\s*,+/g, ", ")
     .trim()
-    .slice(0, 320);
+    .slice(0, 750);
 }
 
 function wrapPcmToWav(
@@ -124,7 +128,7 @@ export async function POST(req: Request) {
 
   const deepgramKey = process.env.DEEPGRAM_API_KEY?.trim();
   const isStreamMode = new URL(req.url).searchParams.get("stream") === "1";
-  const cacheKey = `${deepgramKey ? DEFAULT_DEEPGRAM_VOICE : parsed.data.voice}:${cleanText}`;
+  const cacheKey = `${deepgramKey ? `${DEFAULT_DEEPGRAM_VOICE}:${DEFAULT_DEEPGRAM_SPEED}` : parsed.data.voice}:${cleanText}`;
   const cached = audioCache.get(cacheKey);
   if (cached) {
     if (isStreamMode) {
@@ -159,7 +163,7 @@ export async function POST(req: Request) {
     if (isStreamMode) {
       try {
         const upstream = await fetch(
-          `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(DEFAULT_DEEPGRAM_VOICE)}&encoding=linear16&sample_rate=24000&container=none`,
+          `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(DEFAULT_DEEPGRAM_VOICE)}&encoding=linear16&sample_rate=24000&container=none&speed=${DEFAULT_DEEPGRAM_SPEED}`,
           {
             method: "POST",
             headers: {
@@ -167,7 +171,7 @@ export async function POST(req: Request) {
               "Content-Type": "application/json",
             },
             body: JSON.stringify({ text: cleanText }),
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(16000),
           }
         );
 
@@ -250,7 +254,7 @@ export async function POST(req: Request) {
     // Non-streaming MP3 endpoint
     try {
       const res = await fetch(
-        `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(DEFAULT_DEEPGRAM_VOICE)}&encoding=mp3`,
+        `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(DEFAULT_DEEPGRAM_VOICE)}&encoding=mp3&speed=${DEFAULT_DEEPGRAM_SPEED}`,
         {
           method: "POST",
           headers: {

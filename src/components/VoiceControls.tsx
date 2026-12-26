@@ -261,15 +261,19 @@ function cleanSpeechText(raw: string): string {
     .replace(/(\d+)\s*[×x]\s*/gi, "$1 ")
     .replace(/[*_`>#|]+/g, " ")
     .replace(/[•·]/g, ", ")
+    .replace(/\b(\d+)\.\s+/g, ", ")
+    .replace(/\s+[-—–]\s+/g, ", ")
     .replace(/\(\s*\)/g, "")
     .replace(/\s+/g, " ")
     .replace(/\s+([.,!?])/g, "$1")
+    .replace(/,\s*,+/g, ", ")
     .trim()
-    .slice(0, 320);
+    .slice(0, 750);
 }
 
-// Natural conversational pace (preserves exact Deepgram Aura-2 Thalia timbre!)
-const GENIE_PLAYBACK_RATE = 1.03;
+// Native Deepgram `speed=1.15` handles brisk pitch-natural pacing for live PCM & cache;
+// static pre-recorded clips use 1.12x with preservesPitch=true to match identically.
+const STATIC_CLIP_PLAYBACK_RATE = 1.12;
 let activeStreamAudioCtx: AudioContext | null = null;
 let cloudQuotaHit = false;
 const voiceQuotaListeners = new Set<(hit: boolean) => void>();
@@ -284,7 +288,7 @@ function playAudioUrl(
   url: string,
   gen: number,
   messageId?: string,
-  range?: { start: number; end: number }
+  playbackRate = 1.0
 ): Promise<boolean> {
   return new Promise((resolve) => {
     if (gen !== queueGeneration) {
@@ -296,24 +300,21 @@ function playAudioUrl(
       resolve(false);
       return;
     }
-    const rStart = range?.start ?? 0;
-    const rEnd = range?.end ?? 1;
     clearProgressLoops();
     audio.muted = false;
     audio.src = url;
-    audio.playbackRate = GENIE_PLAYBACK_RATE;
+    audio.playbackRate = playbackRate;
     audio.preservesPitch = true;
     audio.load();
 
     const tick = () => {
       if (gen !== queueGeneration) return;
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
-      const local = dur > 0 ? Math.min(1, Math.max(0, audio.currentTime / dur)) : 0.02;
-      const globalProg = rStart + (rEnd - rStart) * local;
+      const prog = dur > 0 ? Math.min(1, Math.max(0, audio.currentTime / dur)) : 0.02;
       emitSpeechState({
         isSpeaking: true,
         messageId: messageId ?? null,
-        progress: globalProg,
+        progress: prog,
       });
       if (!audio.paused && !audio.ended) {
         currentRaf = window.requestAnimationFrame(tick);
@@ -326,13 +327,13 @@ function playAudioUrl(
       emitSpeechState({
         isSpeaking: true,
         messageId: messageId ?? null,
-        progress: Math.max(0.01, rStart),
+        progress: 0.01,
       });
       currentRaf = window.requestAnimationFrame(tick);
     };
     audio.onended = () => {
       clearProgressLoops();
-      emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: rEnd });
+      emitSpeechState({ isSpeaking: true, messageId: messageId ?? null, progress: 1 });
       resolve(true);
     };
     audio.onerror = () => {
@@ -346,7 +347,7 @@ function playAudioUrl(
   });
 }
 
-function trimToNaturalLength(clean: string, maxChars = 240): string {
+function trimToNaturalLength(clean: string, maxChars = 680): string {
   if (clean.length <= maxChars) return clean;
   const slice = clean.slice(0, maxChars);
   const lastEnd = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
@@ -394,7 +395,7 @@ async function streamAoedeSpeech(
     let started = false;
     let playedAny = false;
     let buffer = "";
-    const estTotalSec = Math.max(1.2, (clean.length * 0.056) / GENIE_PLAYBACK_RATE);
+    const estTotalSec = Math.max(1.2, clean.length * 0.048);
 
     const startTick = () => {
       if (!ctx || !messageId) return;
@@ -462,7 +463,6 @@ async function streamAoedeSpeech(
           }
           const src = ctx.createBufferSource();
           src.buffer = audioBuf;
-          src.playbackRate.value = GENIE_PLAYBACK_RATE;
           src.connect(ctx.destination);
 
           if (!started) {
@@ -473,7 +473,7 @@ async function streamAoedeSpeech(
           }
           const startAt = Math.max(ctx.currentTime + 0.015, nextPlayTime);
           src.start(startAt);
-          nextPlayTime = startAt + audioBuf.duration / GENIE_PLAYBACK_RATE;
+          nextPlayTime = startAt + audioBuf.duration;
           playedAny = true;
         }
       }
@@ -507,7 +507,7 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
   // 1. Pre-generated studio Aoede WAVs (welcome, invalid request, order placed) — ALWAYS pure Aoede!
   if (job.staticUrl) {
     const src = preloadedStaticAudio.get(job.staticUrl) || job.staticUrl;
-    const ok = await playAudioUrl(src, gen, job.messageId);
+    const ok = await playAudioUrl(src, gen, job.messageId, STATIC_CLIP_PLAYBACK_RATE);
     if (ok || gen !== queueGeneration) {
       if (ok) notifyRevealComplete(job.messageId);
       currentJobMessageId = null;
@@ -516,7 +516,7 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
   }
 
   const clean = cleanSpeechText(job.text);
-  const concise = trimToNaturalLength(clean, 240);
+  const concise = trimToNaturalLength(clean, 680);
   if (!concise) {
     notifyRevealComplete(job.messageId);
     currentJobMessageId = null;
@@ -538,7 +538,7 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
     // On e.g. place_order while daily quota is reached, still play preloaded studio Aoede clip
     if (job.fallbackStaticUrl && gen === queueGeneration) {
       const src = preloadedStaticAudio.get(job.fallbackStaticUrl) || job.fallbackStaticUrl;
-      const ok = await playAudioUrl(src, gen, job.messageId);
+      const ok = await playAudioUrl(src, gen, job.messageId, STATIC_CLIP_PLAYBACK_RATE);
       if (ok) {
         notifyRevealComplete(job.messageId);
         return;
@@ -616,7 +616,7 @@ export function speakText(raw: string) {
 // ---------------------------------------------------------------------------
 // Minimal Animated Mic Button with Adaptive Soft-Voice DSP + Manual-Only Lock
 // ---------------------------------------------------------------------------
-const SILENCE_AUTO_STOP_MS = 1600;
+const SILENCE_AUTO_STOP_MS = 1500;
 const NO_SPEECH_TIMEOUT_MS = 10000;
 const CALIBRATION_MS = 300;
 const CLIENT_TRANSCRIBE_TIMEOUT_MS = 9500;
@@ -706,9 +706,9 @@ function encodePcmToWav(
   const minRequiredRms = Math.max(0.0038, noiseFloor * 1.9);
   if (activeRms < minRequiredRms || activePeak < 0.015) return { blob: null };
 
-  // Software speech normalization: boost soft/low voices up to crisp studio level (~0.72 peak, max 12x gain)
-  const targetPeak = 0.72;
-  const gain = Math.min(12, Math.max(1, targetPeak / activePeak));
+  // Software speech normalization: boost soft/low voices up to crisp studio level (~0.78 peak, max 14x gain)
+  const targetPeak = 0.78;
+  const gain = Math.min(14, Math.max(1, targetPeak / activePeak));
 
   const downsampled = new Int16Array(finalLen);
   for (let i = 0; i < finalLen; i++) {

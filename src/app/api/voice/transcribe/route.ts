@@ -151,27 +151,68 @@ export async function POST(req: Request) {
     const errors: string[] = [];
     let sawRateLimit = false;
 
-    // 1. Primary STT: Deepgram Nova-3 (ultra-fast ~800ms, Indian-English/Hinglish accurate, zero hallucination!)
+    // 1. Primary STT: Deepgram Nova-3 tuned with 49 Twiggy dish/allergen/city keyterms, numerals & punctuation
     const deepgramKey = process.env.DEEPGRAM_API_KEY?.trim();
     if (deepgramKey) {
       try {
         const dgParams = new URLSearchParams({
           model: "nova-3",
           smart_format: "true",
-          language: langHint === "hi-IN" ? "multi" : "en-IN",
+          punctuate: "true",
+          numerals: "true",
+          filler_words: "false",
+          language: langHint === "hi-IN" ? "multi" : langHint === "en-US" ? "en-US" : "en-IN",
         });
         for (const term of [
           "Twiggy",
           "Genie",
           "biryani",
+          "paneer biryani",
+          "chicken biryani",
           "dosa",
+          "masala dosa",
+          "mysore masala dosa",
           "idli",
-          "vada",
-          "paneer",
-          "prawn",
+          "idli sambar",
+          "medu vada",
+          "upma",
+          "paneer butter masala",
+          "dal makhani",
+          "chole bhature",
+          "pav bhaji",
+          "pani puri",
+          "aloo paratha",
+          "prawn curry",
+          "schezwan fried rice",
+          "gulab jamun",
+          "rasmalai",
+          "butter chicken",
+          "egg fried rice",
+          "khichdi",
+          "salad",
+          "naan",
+          "roti",
+          "chaat",
           "Jain",
+          "vegetarian",
+          "eggetarian",
+          "non-veg",
+          "spicy",
+          "mild",
           "peanut",
           "shellfish",
+          "gluten",
+          "dairy",
+          "soy",
+          "tree nut",
+          "rupees",
+          "minutes",
+          "Bengaluru",
+          "Chennai",
+          "Mumbai",
+          "Hyderabad",
+          "Pune",
+          "Delhi",
         ]) {
           dgParams.append("keyterm", term);
         }
