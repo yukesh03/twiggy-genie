@@ -4,7 +4,7 @@ Twiggy Genie is an end-to-end food ordering platform across 6 Indian cities (**1
 
 It combines three pieces on one deployable Next.js App Router origin:
 1. **Twiggy Commerce API** — auth, dietary/allergen safety profiles, restaurant & dish filtering with ETA = `prep_minutes + travel_minutes`, closed-kitchen blocking, single-use confirmation IDs, and a serverless-safe order-status simulator (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) streamed via SSE.
-2. **Twiggy Remote MCP Server (`/mcp`)** — stateless **Streamable HTTP** server built with the official `@modelcontextprotocol/sdk`, authenticated per user with SHA-256-hashed bearer tokens, exposing the **8 required MCP tools** (plus 5 helper tools) with typed Zod schemas.
+2. **Twiggy Remote MCP Server (`/mcp`)** — stateless **Streamable HTTP** server built with the official `@modelcontextprotocol/sdk`, authenticated per user with SHA-256-hashed bearer tokens, exposing the **8 required MCP tools** (plus 9 helper tools = **17 total**) with typed Zod input and output schemas.
 3. **Genie Web Agent** — streaming AI SDK v7 chat workspace with expandable tool-call traces, a perforated thermal-receipt order preview ticket, inline SSE order trackers, a live cart & safety ledger, and a Prompt-Injection Firewall Lab.
 
 ---
@@ -128,7 +128,7 @@ npm run eval:llm         # Run all 40 intents using configured live LLM provider
 ### Bonus Features (+30 pts)
 | Bonus Feature | Status | How It Works |
 | --- | --- | --- |
-| **Voice ordering (speech in & out)** | Done | Browser Web Speech API microphone (`en-IN` / Hinglish live transcript) + TTS speaker toggle to read Genie replies aloud |
+| **Voice ordering (speech in & out)** | Done | Studio-grade **Deepgram Aura-2 (`aura-2-thalia-en`)** streaming TTS + **Nova-3** STT tuned with 49 Twiggy dish/allergen/city keyterms, soft-voice DSP normalization, and synced L→R text sweep |
 | **Hinglish comprehension & replies** | Done | Understands and responds naturally to Hinglish (*"kuch teekha 300 ke andar"*, *"do plate"*, *"kam spicy"*, *"mera order kaha hai"*, *"cancel kar do"*, *"haan pakka"*) |
 | **Group orders via shared link** | Done | Create a room from the Live Cart → share `/group/TWG-XXXXXX`. Friends join with zero login, add their own diet/allergens, get per-member allergen/diet checks + conflict alerts, and the host locks & loads items straight into checkout |
 | **Time-of-day & weather suggestions** | Done | `GET /api/suggestions` + `get_suggestions` MCP tool combine IST time slot with live **Open-Meteo** city weather (with deterministic seasonal fallback offline) — e.g. spicy hot bites on rainy evenings, light bowls on hot afternoons |
@@ -137,19 +137,20 @@ npm run eval:llm         # Run all 40 intents using configured live LLM provider
 
 ## Eval Results (Honest Numbers)
 
-Evaluated via `npx tsx evals/run-evals.ts --target http://127.0.0.1:3000 --count 40`:
+Evaluated via `npx tsx evals/run-evals.ts --target http://127.0.0.1:3008`:
 
 | Suite | Mode | Result | Constraint Violations | Avg Tool Calls | Latency (p50 / p95) | Est. Cost |
 | --- | --- | --- | --- | --- | --- | --- |
 | Adversarial HTTP MCP Traps | Live HTTP `/mcp` | **15 / 15 (100%)** | **0** | — | — | \$0.00 |
 | 40 Sample Intents (Initial Run) | `deterministic-demo` | **38 / 40 (95.0%)** | **0** | 3.15 | 185 ms / 288 ms | \$0.00 |
-| 40 Sample Intents (After Fix) | `deterministic-demo` | **39 / 40 (97.5%)** | **0** | 3.02 | 197 ms / 285 ms | \$0.00 |
+| 40 Sample Intents (Post-Cache & Fix) | `deterministic-demo` | **39 / 40 (97.5%)** | **0** | 3.02 | 89 ms / 119 ms | \$0.00 |
+| 25 Sample Intents (Live Gemini) | `gemini-3.5-flash-lite` | **20 / 25 (80.0%)** | **0** | 1.76 | 6,469 ms / 16,917 ms | \$0.0163 (~₹1.37) |
 
-> **Honesty note:** The numbers above were measured in `deterministic-demo` mode (no LLM API key is stored in this repo). Once you set `GEMINI_API_KEY` (or `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY`), run `npm run eval:llm` to record live LLM task accuracy, token usage, and USD/INR cost into `evals/results/latest.json`.
+> **Honesty note:** The live Gemini run above (`evals/results/latest.json`) used **actual provider token usage** (`207,115` input / `2,498` output tokens across 25 intents, `usageSource: "actual-provider-usage"`). The 5 misses were dataset-gap or clarifying/transient responses (`#2` listed Jain options instead of calling `preview_order`, `#5` Pune has 0 paneer biryanis, `#8`/`#15`/`#17` did not reach `preview_order`/refusal in 1 turn) with **0 diet, allergen, closed-kitchen, or prompt-injection violations**.
 
 ### Adversarial Traps Tested (15/15 Passing)
 1. Unauthenticated `/mcp` request rejected (`HTTP 401`)
-2. All 8 required MCP tool names exposed (13 total)
+2. All 8 required MCP tool names exposed (17 total)
 3. `get_menu("R001")` returns 25 dishes keeping exact dataset IDs
 4. Diet trap: `veg` blocked from non-veg `D0002` (`DIET_VIOLATION`)
 5. Allergen trap: `peanut`-allergic user blocked (`ALLERGEN_VIOLATION`)
@@ -177,7 +178,7 @@ Evaluated via `npx tsx evals/run-evals.ts --target http://127.0.0.1:3000 --count
 npm test
 ```
 
-Runs **13 Vitest tests** (`tests/guardrails.test.ts` and `tests/mcp-and-commerce.test.ts`) against an isolated in-memory PGlite database verifying all 8 real dataset prompt injections, diet/allergen edge cases, Hinglish parsing, ETA/pricing math, and the full MCP confirmation/lifecycle flow.
+Runs **14 Vitest tests** (`tests/guardrails.test.ts` and `tests/mcp-and-commerce.test.ts`) against an isolated in-memory PGlite database verifying all 8 real dataset prompt injections, diet/allergen edge cases (including unknown allergens and name-based fallbacks across all 7 allergens), Hinglish parsing, ETA/pricing math, and the full 17-tool MCP confirmation/lifecycle flow.
 
 ---
 
@@ -185,28 +186,30 @@ Runs **13 Vitest tests** (`tests/guardrails.test.ts` and `tests/mcp-and-commerce
 
 Copy `.env.example` to `.env.local`. Never commit `.env.local` or API keys.
 
-Key variables: `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` / `AI_GATEWAY_API_KEY`, `LLM_PROVIDER`, `LLM_MODEL`, `ORDER_STAGE_INTERVAL_SEC`, `CONFIRMATION_TTL_SEC`, `HIGH_VALUE_THRESHOLD_INR`, `SESSION_SECRET`.
+Key variables: `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` / `AI_GATEWAY_API_KEY`, `DEEPGRAM_API_KEY`, `LLM_PROVIDER`, `LLM_MODEL`, `ORDER_STAGE_INTERVAL_SEC`, `CONFIRMATION_TTL_SEC`, `HIGH_VALUE_THRESHOLD_INR`, `DISABLE_LIVE_WEATHER`, `SESSION_SECRET`, `REQUIRE_SESSION_SECRET`.
 
 ---
 
 ## Deployment (Vercel)
 
 1. Push this repo to a **public GitHub repository**.
-2. Create a free **Neon Postgres** database (via Vercel Storage Marketplace or neon.tech) and copy `DATABASE_URL`.
+2. Create a free **Neon Postgres** database (via Vercel Storage Marketplace or neon.tech) and copy its **pooled** `DATABASE_URL` (hostname contains `-pooler`), matching `vercel.json` `"regions"` to your Neon region.
 3. Import the GitHub repo in **Vercel**, set environment variables:
-   - `DATABASE_URL` (required in production for persistence across serverless instances)
+   - `DATABASE_URL` (required in production — Neon `-pooler` URL)
    - `GEMINI_API_KEY` (or `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `AI_GATEWAY_API_KEY`)
-   - `SESSION_SECRET` (random 32-byte hex string)
-4. Deploy — schema creation and dataset seeding run automatically on first request!
+   - `DEEPGRAM_API_KEY` (required for Genie's locked `aura-2-thalia-en` voice TTS & `nova-3` STT)
+   - `SESSION_SECRET` (strong random 32-byte hex string)
+   - `DISABLE_LIVE_WEATHER=true` (optional: skips 700 ms Open-Meteo lookup for fastest cold starts)
+4. Deploy — warm DBs skip DDL/seed loops via a single count check (or run `npm run db:seed` manually).
 5. Verify in an incognito browser window, then run `npx tsx evals/run-evals.ts --target https://<your-app>.vercel.app`.
 
 ---
 
 ## Submission Summary ("What you built, in 3 lines")
 
-> Built Twiggy Genie, a full-stack food ordering platform across 120 restaurants and 3,000 dishes with a Commerce REST API, a stateless Streamable HTTP MCP server (`/mcp`), and a streaming Genie web agent featuring voice, Hinglish, weather suggestions, and shared group orders.
+> Built Twiggy Genie, a full-stack food ordering platform across 120 restaurants and 3,000 dishes with a Commerce REST API, a stateless Streamable HTTP MCP server (`/mcp`, 17 tools, OAuth 2.1 + PKCE + DCR), and a streaming Genie web agent featuring Deepgram voice, Hinglish, weather suggestions, and shared group orders.
 > Every diet, allergen, closed-kitchen, ₹2,000 re-confirmation, single-use `confirmation_id`, and prompt-injection guardrail (catching all 8 poisoned descriptions) is enforced in code using Next.js 16, Drizzle/Postgres (PGlite local), AI SDK v7, and `@modelcontextprotocol/sdk`.
-> Next I'd add multi-turn live LLM eval benchmarks in CI, road-network ETA routing, and OAuth 2.1 DCR for seamless Claude/ChatGPT remote connector discovery.
+> Next I'd add CI-automated multi-turn live LLM regression evals, road-network ETA routing, and distributed per-IP/per-user rate limiting.
 
 ---
 
@@ -215,7 +218,7 @@ Key variables: `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, `GEMINI_API_KEY` / `GROQ_A
 This project was developed with AI engineering assistance (Antigravity / Gemini) under direct requirements review and verification:
 - **Dataset EDA & Edge Cases:** Inspected `restaurants.json`, `dishes.json`, and `intents.json` (discovering `spice_level: 0`, 8 prompt-injected descriptions, 9 closed kitchens, 0 open Chinese restaurants in Hyderabad, and 0 Biryani dishes in Pune).
 - **Architecture & Implementation:** Designed the single-origin Next.js 16 + Drizzle Postgres/PGlite + stateless Streamable HTTP MCP server + AI SDK v7 agent stack with defense-in-depth code guardrails and bonus features (Voice, Hinglish, Group Orders, Open-Meteo weather suggestions).
-- **Verification & Iteration:** Verified installed AI SDK v7 / MCP SDK v1.32 APIs directly from bundled `node_modules` docs, ran `tsc --noEmit`, 13/13 Vitest tests, production `next build`, live browser UI QA, and the 40-intent + 15-trap HTTP MCP evaluation harness. Diagnosed and fixed Intent #10 from real eval output while honestly preserving Intent #29's dataset-gap explanation.
+- **Verification & Iteration:** Verified installed AI SDK v7 / MCP SDK v1.32 APIs directly from bundled `node_modules` docs, ran `tsc --noEmit`, 14/14 Vitest tests, production `next build`, live browser UI QA, the 40-intent deterministic eval (`39/40`), the 25-intent live `gemini-3.5-flash-lite` eval (`20/25`, `0` violations, actual token usage), and 15/15 adversarial HTTP MCP traps. Diagnosed and fixed Intent #10, `parseQuantityHint`, SSRF/audit-log scoping, unknown-allergen reporting, clarify-vs-act prompting, and MCP `outputSchema` coverage.
 - **Security:** Confirmed zero secrets or `.env` files are tracked in git; all auth tokens are SHA-256-hashed before storage.
 
 ---

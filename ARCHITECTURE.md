@@ -3,7 +3,7 @@
 Twiggy Genie is a full-stack AI food-ordering platform built as a single deployable Next.js App Router (TypeScript) repository. It serves three surfaces from one public origin backed by a single Postgres schema:
 
 1. **Twiggy Commerce REST API (`/api/*`)** — auth, user safety profiles, catalog filtering, ETA & pricing engine, cart management, preview/place confirmation pipeline, time-driven order lifecycle simulator with SSE streaming, contextual weather suggestions, and shared group orders.
-2. **Twiggy Remote MCP Server (`/mcp`)** — official `@modelcontextprotocol/sdk` Streamable HTTP server, stateless and authenticated per user via opaque SHA-256-hashed bearer tokens (`POST /api/eval/token`), exposing the 8 required tools + 5 helper tools with Zod schemas.
+2. **Twiggy Remote MCP Server (`/mcp`)** — official `@modelcontextprotocol/sdk` Streamable HTTP server, stateless and authenticated per user via opaque SHA-256-hashed bearer tokens (`POST /api/eval/token`), exposing the **8 required tools + 9 helper tools (17 total)** with typed Zod input and output schemas.
 3. **Genie Web Agent (`/`, `/browse`, `/orders`, `/group/[code]`, `/mcp-console`)** — streaming AI SDK v7 chat UI with live expandable tool-call traces, perforated order preview receipt tickets, inline SSE order trackers, voice input/output, Hinglish comprehension, and a Prompt-Injection Firewall Lab.
 
 ---
@@ -128,6 +128,7 @@ erDiagram
 | **Genie uses `InMemoryTransport` MCP client inside `/api/chat`** | Skips local loopback TCP hop in serverless. | Avoids serverless self-fetch timeout/cold-start loops while still executing the exact same `createTwiggyMcpServer(user)` tool schemas, guards, and confirmation pipeline. External tests hit `/mcp` over real HTTP. |
 | **Dual-mode agent (`LLM` + transparent `deterministic-demo`)** | Deterministic fallback handles a bounded grammar. | Ensures an incognito demo never dead-ends without an API key while keeping M6 eval reporting 100% honest about which mode produced the numbers. |
 | **Haversine ETA model** (`prep_minutes + max(4, round(km * 3.5 + 3))`) | Straight-line distance rather than live road routing. | Deterministic, zero external API key/rate-limit failure modes during automated grading, realistic urban Indian travel speeds (~17 km/h). |
+| **In-memory static catalog cache (`src/db/catalog.ts`)** | Direct out-of-band Postgres mutations to `restaurants`/`dishes` aren't reflected until data matches `data/*.json`. | Eliminates 3,000-row Postgres reads and cold-start egress; all mutable user data (carts, orders, confirmations, audit logs) stays strictly in Postgres. |
 
 ---
 

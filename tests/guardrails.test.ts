@@ -4,6 +4,7 @@ import intents from "../data/intents.json";
 import { sanitizeUntrustedText } from "@/lib/prompt-guard";
 import {
   evaluateDishSafety,
+  findUnknownAllergens,
   isExplicitConfirmation,
   normalizeAllergens,
   normalizeCity,
@@ -77,8 +78,16 @@ describe("Diet & allergen guardrails", () => {
       allergens: [],
     };
     const res = evaluateDishSafety(untaggedPrawn, { diet: "nonveg", allergens: ["shellfish"] });
-    expect(res.safe).toBe(false);
-    expect(res.allergensOk).toBe(false);
+    expect(evaluateDishSafety(untaggedPrawn, { diet: "nonveg", allergens: ["shellfish"] }).safe).toBe(false);
+    expect(evaluateDishSafety(untaggedPrawn, { diet: "nonveg", allergens: ["shellfish"] }).allergensOk).toBe(false);
+
+    // Extended name-based defense across dairy, gluten, soy, and tree_nut (without breaking Bhel Puri)
+    expect(evaluateDishSafety({ name: "Malai Paneer", vegType: "veg", jainFriendly: false, allergens: [] }, { diet: "veg", allergens: ["dairy"] }).allergensOk).toBe(false);
+    expect(evaluateDishSafety({ name: "Garlic Naan", vegType: "veg", jainFriendly: false, allergens: [] }, { diet: "veg", allergens: ["gluten"] }).allergensOk).toBe(false);
+    expect(evaluateDishSafety({ name: "Tofu Stir Fry", vegType: "veg", jainFriendly: false, allergens: [] }, { diet: "veg", allergens: ["soy"] }).allergensOk).toBe(false);
+    expect(evaluateDishSafety({ name: "Kaju Curry", vegType: "veg", jainFriendly: false, allergens: [] }, { diet: "veg", allergens: ["tree_nut"] }).allergensOk).toBe(false);
+    expect(evaluateDishSafety({ name: "Bhel Puri", vegType: "veg", jainFriendly: true, allergens: [] }, { diet: "veg", allergens: ["gluten"] }).allergensOk).toBe(true);
+    expect(findUnknownAllergens(["peanut", "sesame", "mustard"])).toEqual(["sesame", "mustard"]);
   });
 
   it("normalizes inputs defensively", () => {

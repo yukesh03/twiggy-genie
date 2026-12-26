@@ -178,14 +178,24 @@ export async function searchRestaurants(
     }
 
     const candidateDishes = safeDishes.length > 0 ? safeDishes : restDishes;
-    const minPrep =
+    // Pair minDishPrice and estimatedEtaMinutes from the SAME real dish
+    // (fastest dish when sorting by ETA, otherwise cheapest matching dish).
+    const representativeDish =
       candidateDishes.length > 0
-        ? Math.min(...candidateDishes.map((d) => d.prepMinutes))
-        : 15;
-    const minDishPrice =
-      candidateDishes.length > 0
-        ? Math.min(...candidateDishes.map((d) => d.price))
-        : 0;
+        ? candidateDishes.reduce((best, d) =>
+            filters.sort === "eta"
+              ? d.prepMinutes < best.prepMinutes ||
+                (d.prepMinutes === best.prepMinutes && d.price < best.price)
+                ? d
+                : best
+              : d.price < best.price ||
+                  (d.price === best.price && d.prepMinutes < best.prepMinutes)
+                ? d
+                : best
+          )
+        : null;
+    const minPrep = representativeDish?.prepMinutes ?? 15;
+    const minDishPrice = representativeDish?.price ?? 0;
     const eta = calculateEta(minPrep, distanceKm);
 
     if (filters.maxEta !== undefined && eta.etaMinutes > filters.maxEta) continue;

@@ -150,10 +150,9 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
           const total = cart.pricing.total;
           const priorShowedHighValue = priorAssistantTexts.some(
             (t) =>
-              t.includes("2,000") ||
-              t.includes("2000") ||
-              t.toLowerCase().includes("high-value") ||
-              t.toLowerCase().includes("re-confirm")
+              /(?:high[- ]value|re-confirm|second confirmation|confirm once more|(?:exceeds|above|over)\s*(?:the\s*)?(?:₹|rs\.?|inr)?\s*2,?000)/i.test(
+                t
+              )
           );
 
           if (total > HIGH_VALUE_THRESHOLD_INR && !priorShowedHighValue) {
@@ -374,10 +373,14 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
         }
 
         // 8. Vague / ambiguous request -> ask ONE clarifying question
-        const isVague =
-          /^(something\s+nice|anything|surprise\s+me|idk|hungry|food|hi|hello|hey|help|kuch\s+bhi|kuch\s+accha)\W*$/i.test(
+        const isVaguePhrase =
+          /^(?:(?:please|can you|could you|hey|hi|hello)\s+)?(?:(?:order|get|find|bring|send|give|want|need|i'?d like|i want|let me have|show me|suggest)\s+)?(?:me\s+)?(?:something\s+(?:nice|good|tasty|yummy|filling|random|new|different)|anything(?:\s+good|\s+nice)?|surprise\s+me|whatever|idk|i\s+don'?t\s+know|hungry|i'?m\s+hungry|food|hi|hello|hey|help|kuch\s+bhi|kuch\s+accha|kuch\s+acha)(?:\s+please)?\W*$/i.test(
             userText.trim()
-          ) || lower.trim().split(/\s+/).length <= 1 && !/\b(dosa|biryani|idli|dessert|chinese|jain|spicy|paneer|prawn|egg|chicken)\b/.test(lower);
+          );
+        const isVague =
+          isVaguePhrase ||
+          (lower.trim().split(/\s+/).length <= 1 &&
+            !/\b(dosa|biryani|idli|dessert|chinese|jain|spicy|paneer|prawn|egg|chicken)\b/.test(lower));
 
         if (isVague) {
           await emitText(

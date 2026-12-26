@@ -262,6 +262,7 @@ export async function POST(req: Request) {
 
   try {
     let assistantSaved = false;
+    let lastUsage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null;
     const result = streamText({
       model: provider.model,
       system: instructions,
@@ -271,6 +272,13 @@ export async function POST(req: Request) {
       temperature: 0.2,
       onFinish: async (event) => {
         try {
+          const u = event.totalUsage ?? event.usage;
+          if (u) {
+            const inputTokens = Number(u.inputTokens ?? 0);
+            const outputTokens = Number(u.outputTokens ?? 0);
+            const totalTokens = Number(u.totalTokens ?? inputTokens + outputTokens);
+            lastUsage = { inputTokens, outputTokens, totalTokens };
+          }
           const text = event.text ?? "";
           const toolParts = event.steps.flatMap((step) =>
             step.toolCalls.map((call, idx) => ({
@@ -295,12 +303,36 @@ export async function POST(req: Request) {
     const baseStream = toUIMessageStream({
       stream: result.stream,
       onError: formatReadableStreamError,
-      messageMetadata: () => ({
-        mode: "llm",
-        provider: provider.providerName,
-        model: provider.modelId,
-        threadId,
-      }),
+      messageMetadata: ({ part }) => {
+        if (part.type === "finish") {
+          const u = part.totalUsage;
+          const inputTokens = Number(u?.inputTokens ?? 0);
+          const outputTokens = Number(u?.outputTokens ?? 0);
+          const usage = u
+            ? {
+                inputTokens,
+                outputTokens,
+                totalTokens: Number(u.totalTokens ?? inputTokens + outputTokens),
+              }
+            : lastUsage;
+          return {
+            mode: "llm",
+            provider: provider.providerName,
+            model: provider.modelId,
+            threadId,
+            ...(usage ? { usage } : {}),
+          };
+        }
+        if (part.type === "start") {
+          return {
+            mode: "llm",
+            provider: provider.providerName,
+            model: provider.modelId,
+            threadId,
+          };
+        }
+        return undefined;
+      },
     });
 
     // If auto mode hits an error before streaming any visible output, fall back cleanly.

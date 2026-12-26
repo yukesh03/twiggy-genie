@@ -17,3 +17,4 @@ evals/results/*.tmp.json
 playwright-report
 test-results
 tsconfig.tsbuildinfo
+next-env.d.ts

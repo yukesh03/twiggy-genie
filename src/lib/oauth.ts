@@ -1,7 +1,18 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
+let warnedMissingOAuthSecret = false;
+
 function getOAuthSecret(): string {
-  return process.env.SESSION_SECRET || "twiggy-genie-oauth-signing-key-v1";
+  const raw = process.env.SESSION_SECRET?.trim();
+  if (raw && !/^replace-with/i.test(raw)) return raw;
+  if (process.env.REQUIRE_SESSION_SECRET === "true") {
+    throw new Error("SESSION_SECRET must be set to a strong random value when REQUIRE_SESSION_SECRET=true.");
+  }
+  if (process.env.NODE_ENV === "production" && !warnedMissingOAuthSecret) {
+    warnedMissingOAuthSecret = true;
+    console.error("[security] SESSION_SECRET is unset or placeholder; OAuth auth codes are using a fallback key.");
+  }
+  return "twiggy-genie-oauth-signing-key-v1";
 }
 
 function base64urlEncode(input: Buffer | string): string {

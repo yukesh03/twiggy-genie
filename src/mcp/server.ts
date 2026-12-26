@@ -91,6 +91,152 @@ const dishOutSchema = z.object({
   blockedReasons: z.array(z.string()),
 });
 
+const cartOutSchema = z.object({
+  userId: z.string(),
+  restaurant: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      city: z.string(),
+      cuisine: z.string(),
+      isOpen: z.boolean(),
+      openHours: z.string(),
+      rating: z.number(),
+      distanceKm: z.number(),
+      travelMinutes: z.number(),
+      injectionDetected: z.boolean(),
+    })
+    .nullable(),
+  items: z.array(
+    z.object({
+      dishId: z.string(),
+      name: z.string(),
+      vegType: z.enum(["veg", "egg", "nonveg"]),
+      jainFriendly: z.boolean(),
+      spiceLevel: z.number(),
+      allergens: z.array(z.string()),
+      unitPrice: z.number(),
+      quantity: z.number(),
+      lineTotal: z.number(),
+      prepMinutes: z.number(),
+      isSafeForUser: z.boolean(),
+      blockedReasons: z.array(z.string()),
+      notes: z.string().nullable(),
+    })
+  ),
+  itemCount: z.number(),
+  pricing: z.object({
+    subtotal: z.number(),
+    deliveryFee: z.number(),
+    taxes: z.number(),
+    total: z.number(),
+    freeDeliveryThreshold: z.number(),
+    amountToFreeDelivery: z.number(),
+  }),
+  etaMinutes: z.number().nullable(),
+  guardrails: z.object({
+    allSafe: z.boolean(),
+    dietOk: z.boolean(),
+    allergensOk: z.boolean(),
+    restaurantOpen: z.boolean(),
+    overUserBudget: z.boolean(),
+    requiresHighValueReconfirm: z.boolean(),
+    highValueThreshold: z.number(),
+    violations: z.array(z.string()),
+    warnings: z.array(z.string()),
+  }),
+  activeConfirmationId: z.string().nullable(),
+});
+
+const orderOutSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  restaurantId: z.string(),
+  restaurantName: z.string(),
+  restaurantCity: z.string(),
+  restaurantLat: z.number(),
+  restaurantLng: z.number(),
+  status: z.enum([
+    "PLACED",
+    "ACCEPTED",
+    "PREPARING",
+    "OUT_FOR_DELIVERY",
+    "DELIVERED",
+    "CANCELLED",
+  ]),
+  items: z.array(
+    z.object({
+      dishId: z.string(),
+      name: z.string(),
+      vegType: z.enum(["veg", "egg", "nonveg"]),
+      jainFriendly: z.boolean(),
+      spiceLevel: z.number(),
+      allergens: z.array(z.string()),
+      unitPrice: z.number(),
+      quantity: z.number(),
+      lineTotal: z.number(),
+      prepMinutes: z.number(),
+    })
+  ),
+  subtotal: z.number(),
+  deliveryFee: z.number(),
+  taxes: z.number(),
+  total: z.number(),
+  deliveryAddress: z.string(),
+  userLat: z.number(),
+  userLng: z.number(),
+  etaMinutes: z.number(),
+  remainingEtaMinutes: z.number(),
+  distanceKm: z.number(),
+  placedAt: z.string(),
+  updatedAt: z.string(),
+  stageIntervalSec: z.number(),
+  cancellable: z.boolean(),
+  riderLat: z.number().nullable(),
+  riderLng: z.number().nullable(),
+  progressPercent: z.number(),
+  events: z.array(
+    z.object({
+      id: z.string(),
+      status: z.enum([
+        "PLACED",
+        "ACCEPTED",
+        "PREPARING",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+        "CANCELLED",
+      ]),
+      message: z.string(),
+      riderLat: z.number().nullable(),
+      riderLng: z.number().nullable(),
+      createdAt: z.string(),
+    })
+  ),
+});
+
+/**
+ * Single source of truth for all exposed MCP tool names (8 required + 9 helpers = 17).
+ */
+export const TWIGGY_MCP_TOOLS = [
+  "search_restaurants",
+  "get_restaurant",
+  "get_menu",
+  "add_to_cart",
+  "view_cart",
+  "get_cart",
+  "clear_cart",
+  "preview_order",
+  "place_order",
+  "track_order",
+  "cancel_order",
+  "get_saved_addresses",
+  "search_dishes",
+  "update_cart_item",
+  "get_order_history",
+  "get_suggestions",
+  "get_profile",
+] as const;
+
 /**
  * Creates a per-user Twiggy Genie MCP Server instance.
  * Every tool executes strictly as the authenticated `user` — the client/LLM
@@ -310,6 +456,10 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
           .optional()
           .describe("Set true only when switching from another restaurant in the cart."),
       },
+      outputSchema: {
+        ok: z.boolean(),
+        cart: cartOutSchema,
+      },
       annotations: { destructiveHint: false },
     },
     async (args) => {
@@ -337,6 +487,10 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
       description:
         "Inspect the authenticated user's current cart, itemized totals, ETA breakdown, budget check, and guardrail status.",
       inputSchema: {},
+      outputSchema: {
+        ok: z.boolean(),
+        cart: cartOutSchema,
+      },
       annotations: { readOnlyHint: true },
     },
     async () => {
@@ -441,6 +595,10 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
           .optional()
           .describe("Required as true ONLY after the user explicitly re-confirms an order above ₹2,000."),
       },
+      outputSchema: {
+        ok: z.boolean(),
+        order: orderOutSchema,
+      },
       annotations: { destructiveHint: true },
     },
     async (args) => {
@@ -468,6 +626,10 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
       inputSchema: {
         order_id: z.string().describe("Order ID such as ORD-..."),
       },
+      outputSchema: {
+        ok: z.boolean(),
+        order: orderOutSchema,
+      },
       annotations: { readOnlyHint: true },
     },
     async (args) => {
@@ -492,6 +654,10 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
       inputSchema: {
         order_id: z.string().describe("Order ID to cancel."),
         reason: z.string().max(200).optional(),
+      },
+      outputSchema: {
+        ok: z.boolean(),
+        order: orderOutSchema,
       },
       annotations: { destructiveHint: true },
     },
@@ -709,6 +875,10 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
       description:
         "Alias for view_cart — inspect the authenticated user's current cart, itemized totals, ETA breakdown, budget check, and guardrail status.",
       inputSchema: {},
+      outputSchema: {
+        ok: z.boolean(),
+        cart: cartOutSchema,
+      },
       annotations: { readOnlyHint: true },
     },
     async () => {

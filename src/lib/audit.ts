@@ -1,4 +1,4 @@
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { auditLogs } from "@/db/schema";
 import { createId } from "./crypto";
@@ -46,11 +46,13 @@ export async function logAuditBatch(entries: AuditEntry[]) {
   }
 }
 
-export async function getRecentAuditLogs(limit = 50) {
+export async function getRecentAuditLogs(limit = 50, userId?: string) {
   const db = await getDb();
-  const rows = await db
-    .select()
-    .from(auditLogs)
+  const baseQuery = db.select().from(auditLogs);
+  const rows = await (userId
+    ? baseQuery.where(eq(auditLogs.userId, userId))
+    : baseQuery
+  )
     .orderBy(desc(auditLogs.createdAt))
     .limit(limit);
   return rows.map((r) => ({

@@ -145,7 +145,10 @@ export function estimateCostUsd(
   let inRate = 0.15;
   let outRate = 0.6;
 
-  if (id.includes("gemini-2.5-flash") || id.includes("gemini-2.0-flash")) {
+  if (id.includes("gemini-3.5-flash-lite") || id.includes("gemini-2.5-flash-lite")) {
+    inRate = 0.075;
+    outRate = 0.3;
+  } else if (id.includes("gemini-3.5-flash") || id.includes("gemini-2.5-flash") || id.includes("gemini-2.0-flash")) {
     inRate = 0.15;
     outRate = 0.6;
   } else if (id.includes("gemini-2.5-pro")) {

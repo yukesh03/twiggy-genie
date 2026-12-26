@@ -1,5 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { createTwiggyMcpServer } from "@/mcp/server";
+import { createTwiggyMcpServer, TWIGGY_MCP_TOOLS } from "@/mcp/server";
 import { getUserByToken } from "@/lib/auth";
 import { extractBearerToken } from "@/lib/utils";
 import type { UserProfile } from "@/lib/types";
@@ -54,18 +54,13 @@ function unauthorizedMcpResponse(req: Request, message: string) {
  * Resolves the bearer token from:
  * 1) Standard `Authorization: Bearer <token>` header (automated evals / OAuth / config)
  * 2) URL path token `/mcp/<token>` (zero-config paste-a-link connectors)
- * 3) Query param `/mcp?token=<token>` (fallback for clients that only accept a URL)
+ * Query-string tokens (`?token=`) are rejected to avoid leaking secrets in access logs.
  */
 export function resolveMcpToken(req: Request, pathToken?: string): string | null {
   const bearer = extractBearerToken(req.headers.get("authorization"));
   if (bearer) return bearer;
   if (pathToken && pathToken.trim().length > 0) {
     return decodeURIComponent(pathToken.trim());
-  }
-  const url = new URL(req.url);
-  const queryToken = url.searchParams.get("token") || url.searchParams.get("api_key");
-  if (queryToken && queryToken.trim().length > 0) {
-    return queryToken.trim();
   }
   return null;
 }
@@ -195,25 +190,7 @@ export async function handleMcpGet(req: Request, pathToken?: string): Promise<Re
         diet: auth.user.diet,
         allergens: auth.user.allergens,
       },
-      tools: [
-        "search_restaurants",
-        "get_restaurant",
-        "get_menu",
-        "add_to_cart",
-        "view_cart",
-        "get_cart",
-        "clear_cart",
-        "preview_order",
-        "place_order",
-        "track_order",
-        "cancel_order",
-        "get_saved_addresses",
-        "search_dishes",
-        "update_cart_item",
-        "get_order_history",
-        "get_suggestions",
-        "get_profile",
-      ],
+      tools: [...TWIGGY_MCP_TOOLS],
     }),
     {
       status: 200,

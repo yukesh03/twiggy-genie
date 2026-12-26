@@ -22,9 +22,23 @@ export function generateOpaqueToken(prefix = "tg"): string {
   return `${prefix}_${randomBytes(24).toString("base64url")}`;
 }
 
+let warnedMissingSecret = false;
+
+function getTokenPepper(): string {
+  const raw = process.env.SESSION_SECRET?.trim();
+  if (raw && !/^replace-with/i.test(raw)) return raw;
+  if (process.env.REQUIRE_SESSION_SECRET === "true") {
+    throw new Error("SESSION_SECRET must be set to a strong random value when REQUIRE_SESSION_SECRET=true.");
+  }
+  if (process.env.NODE_ENV === "production" && !warnedMissingSecret) {
+    warnedMissingSecret = true;
+    console.error("[security] SESSION_SECRET is unset or placeholder; set a 32-byte random hex string in production environment variables.");
+  }
+  return "twiggy-genie-token-hash-v1";
+}
+
 export function hashToken(rawToken: string): string {
-  const pepper = process.env.SESSION_SECRET || "twiggy-genie-token-hash-v1";
-  return createHash("sha256").update(`${pepper}:${rawToken}`).digest("hex");
+  return createHash("sha256").update(`${getTokenPepper()}:${rawToken}`).digest("hex");
 }
 
 export function createId(prefix: string): string {

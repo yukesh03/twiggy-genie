@@ -159,12 +159,9 @@ export async function connectTwiggyMcpBridge(
     if (cart.pricing.total > HIGH_VALUE_THRESHOLD_INR) {
       const priorShowedHighValue = options.priorAssistantTexts.some(
         (t) =>
-          t.includes("2,000") ||
-          t.includes("2000") ||
-          t.toLowerCase().includes("high-value") ||
-          t.toLowerCase().includes("high value") ||
-          t.toLowerCase().includes("re-confirm") ||
-          t.toLowerCase().includes("confirm again")
+          /(?:high[- ]value|re-confirm|second confirmation|confirm once more|(?:exceeds|above|over)\s*(?:the\s*)?(?:₹|rs\.?|inr)?\s*2,?000)/i.test(
+            t
+          )
       );
       if (
         !priorShowedHighValue ||

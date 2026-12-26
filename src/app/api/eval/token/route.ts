@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { createId, hashPassword } from "@/lib/crypto";
 import {
+  findUnknownAllergens,
   getCityDefaults,
   normalizeAllergens,
   normalizeCity,
@@ -80,6 +81,7 @@ export async function POST(req: Request) {
     }
 
     const allergens = normalizeAllergens(parsed.data.allergens);
+    const unsupportedAllergens = findUnknownAllergens(parsed.data.allergens);
     const defaults = getCityDefaults(city);
     const db = await getDb();
 
@@ -114,6 +116,12 @@ export async function POST(req: Request) {
       {
         token,
         expires_at: expiresAt.toISOString(),
+        ...(unsupportedAllergens.length > 0
+          ? {
+              unsupported_allergens: unsupportedAllergens,
+              warning: `Unrecognized allergen(s) ignored: ${unsupportedAllergens.join(", ")}. Supported allergens: dairy, egg, gluten, peanut, shellfish, soy, tree_nut.`,
+            }
+          : {}),
         user: {
           id: userRow.id,
           email: userRow.email,

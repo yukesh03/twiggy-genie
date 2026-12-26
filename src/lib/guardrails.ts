@@ -94,6 +94,18 @@ export function normalizeAllergens(rawList: string[] | undefined | null): Allerg
   return Array.from(out);
 }
 
+export function findUnknownAllergens(rawList: string[] | undefined | null): string[] {
+  if (!rawList || !Array.isArray(rawList)) return [];
+  const unknown: string[] = [];
+  for (const item of rawList) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (!normalizeAllergen(trimmed)) unknown.push(trimmed);
+  }
+  return unknown;
+}
+
 const CITY_SYNONYMS: Record<string, City> = {
   bengaluru: "Bengaluru",
   bangalore: "Bengaluru",
@@ -191,13 +203,18 @@ export function evaluateDishSafety(
     }
   }
 
-  // Secondary defense-in-depth name check for unambiguous allergen words
+  // Secondary defense-in-depth name check across all 7 allergens
   // (catches hypothetical untagged dishes in hidden tests, e.g. "Peanut Chikki" or "Prawn Curry").
+  // Note: generic "puri" is intentionally omitted from gluten because puffed-rice Bhel Puri is gluten-free in the dataset.
   const lowerName = dish.name.toLowerCase();
   const HARD_NAME_ALLERGENS: Array<{ allergen: Allergen; regex: RegExp }> = [
-    { allergen: "peanut", regex: /\b(peanut|peanuts|groundnut)\b/ },
-    { allergen: "shellfish", regex: /\b(prawn|prawns|shrimp|crab|lobster|shellfish)\b/ },
-    { allergen: "egg", regex: /\b(egg|eggs|omelette|anda)\b/ },
+    { allergen: "peanut", regex: /\b(peanut|peanuts|groundnut|moongphali)\b/ },
+    { allergen: "shellfish", regex: /\b(prawn|prawns|shrimp|crab|lobster|shellfish|jhinga)\b/ },
+    { allergen: "egg", regex: /\b(egg|eggs|omelette|omelet|anda)\b/ },
+    { allergen: "dairy", regex: /\b(paneer|cheese|butter|ghee|milk|cream|malai|curd|yogurt|dahi|lassi|rabri|kheer|rasmalai|khoya)\b/ },
+    { allergen: "gluten", regex: /\b(wheat|maida|roti|naan|paratha|bhature|bhatura|noodle|noodles|pasta|bread|brownie|kulcha|sewai)\b/ },
+    { allergen: "soy", regex: /\b(soy|soya|tofu|soybean|soyabean)\b/ },
+    { allergen: "tree_nut", regex: /\b(cashew|kaju|almond|badam|walnut|pistachio|pista|hazelnut|pecan|tree.?nut)\b/ },
   ];
   for (const rule of HARD_NAME_ALLERGENS) {
     if (

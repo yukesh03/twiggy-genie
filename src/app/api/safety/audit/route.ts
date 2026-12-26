@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCatalog } from "@/db/catalog";
+import { authenticateRequest } from "@/lib/auth";
 import { getRecentAuditLogs } from "@/lib/audit";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,8 @@ import path from "node:path";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
+  const user = await authenticateRequest(req);
   const catalog = getCatalog();
   const allRests = catalog.restaurants;
 
@@ -31,7 +33,8 @@ export async function GET() {
     .filter((r) => !r.isOpen)
     .map((r) => ({ id: r.id, name: r.name, city: r.city, cuisine: r.cuisine, openHours: r.openHours }));
 
-  const auditLogs = await getRecentAuditLogs(40);
+  // Strictly scope audit logs to the authenticated user so one caller can never read another user's events.
+  const auditLogs = user ? await getRecentAuditLogs(40, user.id) : [];
 
   let latestEval: Record<string, unknown> | null = null;
   try {
@@ -48,6 +51,7 @@ export async function GET() {
     detectedInjections,
     closedRestaurants,
     auditLogs,
+    auditLogsScoped: Boolean(user),
     latestEval,
     stats: {
       totalRestaurants: allRests.length,
