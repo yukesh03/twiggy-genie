@@ -23,13 +23,14 @@ interface DbState {
   initPromise: Promise<void> | null;
   ready: boolean;
   executeRaw: (sql: string) => Promise<void>;
+  close?: () => Promise<void>;
 }
 
 const globalForDb = globalThis as unknown as {
   __twiggyDbState?: DbState;
 };
 
-function createDbState(): DbState {
+function createDbState(opts?: { resetLocalPgdata?: boolean }): DbState {
   const databaseUrl = process.env.DATABASE_URL?.trim();
 
   if (databaseUrl) {
@@ -59,8 +60,22 @@ function createDbState(): DbState {
     ? undefined
     : path.resolve(process.cwd(), "data", "pgdata");
 
-  if (dataDir && !fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
+  if (dataDir) {
+    if (opts?.resetLocalPgdata && fs.existsSync(dataDir)) {
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    // Remove stale lock file left behind by abrupt process termination on Windows.
+    const pidFile = path.join(dataDir, "postmaster.pid");
+    if (fs.existsSync(pidFile)) {
+      try {
+        fs.unlinkSync(pidFile);
+      } catch {
+        // Ignore if another active process still holds it
+      }
+    }
   }
 
   const client = dataDir ? new PGlite(dataDir) : new PGlite();
@@ -73,6 +88,9 @@ function createDbState(): DbState {
     ready: false,
     executeRaw: async (sql: string) => {
       await client.exec(sql);
+    },
+    close: async () => {
+      await client.close();
     },
   };
 }
@@ -289,7 +307,7 @@ export async function seedDatabase(options?: { reset?: boolean }) {
 }
 
 export async function getDb(): Promise<TwiggyDb> {
-  const state = getState();
+  let state = getState();
   if (!state.ready) {
     if (!state.initPromise) {
       state.initPromise = seedDatabase().then(() => {
@@ -300,6 +318,23 @@ export async function getDb(): Promise<TwiggyDb> {
       await state.initPromise;
     } catch (err) {
       state.initPromise = null;
+      const msg = err instanceof Error ? err.message : String(err ?? "");
+      // Self-heal corrupted local PGlite storage caused by abrupt stop on Windows
+      if (
+        state.driver === "pglite" &&
+        process.env.TWIGGY_DB_MEMORY !== "true" &&
+        /PGlite failed to initialize/i.test(msg)
+      ) {
+        console.warn("[db] Local PGlite data dir was corrupted; resetting and re-seeding automatically.");
+        await state.close?.().catch(() => {});
+        globalForDb.__twiggyDbState = createDbState({ resetLocalPgdata: true });
+        state = globalForDb.__twiggyDbState;
+        state.initPromise = seedDatabase().then(() => {
+          state.ready = true;
+        });
+        await state.initPromise;
+        return state.db;
+      }
       throw err;
     }
   }
