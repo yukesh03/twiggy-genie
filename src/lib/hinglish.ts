@@ -143,8 +143,11 @@ export function isOffTopicForGenie(text: string): boolean {
 
   if (foodDomainRe.test(lower)) return false;
 
+  // Arithmetic expressions (e.g. "2+2", "15 * 4", "100/5") are always off-topic
+  if (/^\s*\d+\s*[+\-*\/×÷^=]\s*\d+/.test(lower)) return true;
+
   const offTopicRe =
-    /\b(code|python|javascript|java|c\+\+|html|css|sql|react|program|debug|algorithm|homework|math|equation|integral|derivative|solve|capital of|president|prime minister|minister|election|politics|history|world war|geography|physics|chemistry|biology|quantum|planet|solar system|bitcoin|crypto|stock|nifty|sensex|share market|movie|film|actor|actress|song|lyrics|cricket|football|soccer|ipl|match score|joke|poem|story|essay|email|resume|letter|translate|grammar|meaning of|who is|who was|what is|why is|how does|when was|write a|generate a|explain|define|car|phone|laptop|iphone|game|minecraft|valorant|exam|college|visa|passport|flight|hotel|train|bus|doctor|medicine|disease|symptom|lawyer|tax)\b/i;
+    /\b(code|coding|python|javascript|typescript|java|c\+\+|html|css|sql|react|nextjs|program|debug|algorithm|homework|math|maths|equation|integral|derivative|solve|calculate|capital of|president|prime minister|minister|election|politics|history|world war|geography|physics|chemistry|biology|quantum|planet|solar system|bitcoin|crypto|stock|nifty|sensex|share market|movie|movies|film|actor|actress|song|songs|music|sing|dance|lyrics|cricket|football|soccer|ipl|match score|sports?|news|headline|joke|jokes|poem|story|essay|email|resume|letter|translate|grammar|meaning of|who is|who was|who won|what is|why is|how does|when was|write a|tell me a|generate a|explain|define|car|phone|laptop|iphone|android|youtube|instagram|chatgpt|game|minecraft|valorant|exam|college|visa|passport|flight|hotel|train|bus|doctor|medicine|disease|symptom|lawyer|tax)\b/i;
 
   if (offTopicRe.test(lower)) return true;
 

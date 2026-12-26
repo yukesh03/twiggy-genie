@@ -15,6 +15,8 @@ const ttsSchema = z.object({
 // Bounded in-memory cache so the sweet welcome greeting & common phrases play instantly.
 const audioCache = new Map<string, { buf: Buffer; mime: string }>();
 const MAX_CACHE = 40;
+// Skip a rate-limited TTS model for 60s so requests don't burn ~550ms hitting HTTP 429 walls.
+const modelCooldownUntil = new Map<string, number>();
 
 function formatForSweetSpeech(raw: string): string {
   return raw
@@ -33,10 +35,61 @@ function formatForSweetSpeech(raw: string): string {
     .slice(0, 750);
 }
 
+function wrapPcmToWav(
+  pcmBuf: Buffer,
+  sampleRate = 24000,
+  channels = 1,
+  bitsPerSample = 16
+): Buffer {
+  const byteRate = sampleRate * channels * (bitsPerSample / 8);
+  const blockAlign = channels * (bitsPerSample / 8);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + pcmBuf.length, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(pcmBuf.length, 40);
+  return Buffer.concat([header, pcmBuf]);
+}
+
+function normalizeTtsAudio(
+  rawBuf: Buffer,
+  rawMime?: string
+): { buf: Buffer; mime: string } {
+  const mime = (rawMime || "").toLowerCase();
+  const isWav =
+    rawBuf.length >= 12 &&
+    rawBuf.toString("ascii", 0, 4) === "RIFF" &&
+    rawBuf.toString("ascii", 8, 12) === "WAVE";
+  if (isWav) {
+    return { buf: rawBuf, mime: "audio/wav" };
+  }
+  if (mime.includes("l16") || mime.includes("pcm")) {
+    const rateMatch = mime.match(/rate=(\d+)/i);
+    const chMatch = mime.match(/channels=(\d+)/i);
+    const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+    const channels = chMatch ? Number(chMatch[1]) : 1;
+    return {
+      buf: wrapPcmToWav(rawBuf, sampleRate, channels, 16),
+      mime: "audio/wav",
+    };
+  }
+  return { buf: rawBuf, mime: rawMime || "audio/wav" };
+}
+
 /**
  * Server-side studio-grade sweet female TTS endpoint.
- * Uses Gemini TTS (`gemini-3.8-flash-lite-tts` -> `gemini-3.8-flash-tts`)
- * with warm female neural voice `Aoede` (falls back to OpenAI `nova` if configured).
+ * Keeps Genie locked to the warm `Aoede` neural voice across automatic
+ * quota-aware failover (`3.8-flash-tts` -> `3.8-flash-lite-tts` ->
+ * `3.1-flash-tts-preview` -> `2.5-flash-preview-tts`).
  */
 export async function POST(req: Request) {
   const user = await authenticateRequest(req);
@@ -76,57 +129,77 @@ export async function POST(req: Request) {
 
   const geminiKey = getGeminiApiKey();
   if (geminiKey) {
-    for (const model of ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"]) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": geminiKey,
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: cleanText }] }],
-            generationConfig: {
-              responseModalities: ["AUDIO"],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: voice },
+    // Quota-aware failover chain — ALL use the exact same `Aoede` voice so Genie's voice
+    // stays consistent even when one model's free-tier quota hits HTTP 429.
+    const chain: Array<{ model: string; timeoutMs: number }> = [
+      { model: "gemini-3.8-flash-tts", timeoutMs: 6000 },
+      { model: "gemini-3.8-flash-lite-tts", timeoutMs: 6000 },
+      { model: "gemini-3.1-flash-tts-preview", timeoutMs: 6500 },
+      { model: "gemini-2.5-flash-preview-tts", timeoutMs: 10500 },
+    ];
+    const now = Date.now();
+    const candidates = chain.filter(
+      (item) => (modelCooldownUntil.get(item.model) ?? 0) <= now
+    );
+    const orderedModels = candidates.length > 0 ? candidates : chain.slice(2);
+
+    for (const { model, timeoutMs } of orderedModels) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": geminiKey,
+            },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: cleanText }] }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: voice },
+                  },
                 },
               },
-            },
-          }),
-        }
-      );
-
-      if (res.ok) {
-        const json = (await res.json()) as {
-          candidates?: Array<{
-            content?: {
-              parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }>;
-            };
-          }>;
-        };
-        const inline = json.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        if (inline?.data) {
-          const buf = Buffer.from(inline.data, "base64");
-          const mime = inline.mimeType?.startsWith("audio/wav")
-            ? "audio/wav"
-            : inline.mimeType || "audio/wav";
-          if (audioCache.size >= MAX_CACHE) {
-            const firstKey = audioCache.keys().next().value;
-            if (firstKey) audioCache.delete(firstKey);
+            }),
+            signal: AbortSignal.timeout(timeoutMs),
           }
-          audioCache.set(cacheKey, { buf, mime });
-          return new Response(new Uint8Array(buf), {
-            status: 200,
-            headers: {
-              "Content-Type": mime,
-              "Cache-Control": "private, max-age=3600",
-              "X-Twiggy-TTS": model,
-            },
-          });
+        );
+
+        if (res.ok) {
+          const json = (await res.json()) as {
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }>;
+              };
+            }>;
+          };
+          const inline = json.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+          if (inline?.data) {
+            const rawBuf = Buffer.from(inline.data, "base64");
+            const { buf, mime } = normalizeTtsAudio(rawBuf, inline.mimeType);
+            if (audioCache.size >= MAX_CACHE) {
+              const firstKey = audioCache.keys().next().value;
+              if (firstKey) audioCache.delete(firstKey);
+            }
+            audioCache.set(cacheKey, { buf, mime });
+            return new Response(new Uint8Array(buf), {
+              status: 200,
+              headers: {
+                "Content-Type": mime,
+                "Cache-Control": "private, max-age=3600",
+                "X-Twiggy-TTS": model,
+              },
+            });
+          }
+        } else if (res.status === 429 || res.status === 503) {
+          // Cool down exhausted models briefly so subsequent calls don't burn time on 429s
+          modelCooldownUntil.set(model, Date.now() + 90_000);
         }
+      } catch {
+        // Timeouts/network errors fall through to next Aoede model cleanly
       }
     }
   }

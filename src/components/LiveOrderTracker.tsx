@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Bike,
@@ -135,12 +135,19 @@ export function LiveOrderTracker({
   const [streamConnected, setStreamConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  // Smooth continuous bike progression along the curved route (0 = restaurant, ~0.96 = right at home door!)
-  const [riderT, setRiderT] = useState<number>(() => {
+  const routePathRef = useRef<SVGPathElement | null>(null);
+  // Smooth continuous arc-length fraction s along the route (0 = restaurant, 0.945 = docked at home door!)
+  const [riderS, setRiderS] = useState<number>(() => {
     const st = initialOrder?.status;
-    if (st === "DELIVERED") return 0.96;
+    if (st === "DELIVERED") return 0.945;
     if (st === "OUT_FOR_DELIVERY") return 0.72;
     return 0.04;
+  });
+  const [riderGeom, setRiderGeom] = useState<{ x: number; y: number; angle: number }>(() => {
+    const st = initialOrder?.status;
+    const initT = st === "DELIVERED" ? 0.945 : st === "OUT_FOR_DELIVERY" ? 0.72 : 0.04;
+    const pt = cubicPoint(initT);
+    return { x: pt.x, y: pt.y, angle: st === "DELIVERED" ? 0 : cubicAngleDeg(initT) };
   });
 
   useEffect(() => {
@@ -179,54 +186,75 @@ export function LiveOrderTracker({
     };
   }, [orderId, initialOrder?.status, onOrderUpdate]);
 
-  // Animate the bike icon smoothly along the curved road whenever stage transitions
+  // Animate rider & solid route stroke using the EXACT SAME arc-length fraction `s`
+  // via SVG `getPointAtLength()` so the line tip and delivery partner NEVER drift apart!
   const statusKey = order?.status;
   useEffect(() => {
     if (!statusKey || statusKey === "CANCELLED") return;
-    const targetT =
+    const targetS =
       statusKey === "DELIVERED"
-        ? 0.96
+        ? 0.945
         : statusKey === "OUT_FOR_DELIVERY"
           ? 0.84
           : 0.04;
 
     if (statusKey === "OUT_FOR_DELIVERY") {
-      // Unfold map and glide bike smoothly from the restaurant right across to near home
       let rafId = 0;
-      const startT = 0.06;
+      const startS = 0.05;
       const durationMs = 3600;
       const startTime = performance.now();
       const step = (now: number) => {
         const elapsed = Math.min(1, (now - startTime) / durationMs);
-        // Ease-out cubic so bike accelerates briskly out of kitchen then glides smoothly
         const eased = 1 - Math.pow(1 - elapsed, 3);
-        setRiderT(startT + (targetT - startT) * eased);
+        setRiderS(startS + (targetS - startS) * eased);
         if (elapsed < 1) rafId = window.requestAnimationFrame(step);
       };
       rafId = window.requestAnimationFrame(step);
       return () => window.cancelAnimationFrame(rafId);
     }
 
-    // On DELIVERED, glide seamlessly right up to the doorstep home pin (zero gap!)
     if (statusKey === "DELIVERED") {
       let rafId = 0;
       const startTime = performance.now();
       const durationMs = 950;
-      let startVal = riderT >= 0.94 ? 0.96 : riderT;
+      let startVal = riderS >= 0.92 ? 0.945 : riderS;
       if (startVal < 0.7) startVal = 0.78;
       const step = (now: number) => {
         const elapsed = Math.min(1, (now - startTime) / durationMs);
         const eased = 1 - Math.pow(1 - elapsed, 3);
-        setRiderT(startVal + (0.96 - startVal) * eased);
+        setRiderS(startVal + (0.945 - startVal) * eased);
         if (elapsed < 1) rafId = window.requestAnimationFrame(step);
       };
       rafId = window.requestAnimationFrame(step);
       return () => window.cancelAnimationFrame(rafId);
     }
 
-    setRiderT(targetT);
+    setRiderS(targetS);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusKey]);
+
+  // Project exact arc-length fraction `riderS` onto the real SVG path element geometry
+  useEffect(() => {
+    const deliveredNow = statusKey === "DELIVERED";
+    const s = deliveredNow ? 0.945 : Math.max(0, Math.min(1, riderS));
+    const el = routePathRef.current;
+    if (el && typeof el.getTotalLength === "function") {
+      const len = el.getTotalLength();
+      if (len > 0) {
+        const d = len * s;
+        const pt = el.getPointAtLength(d);
+        const behind = el.getPointAtLength(Math.max(0, d - 3));
+        const ahead = el.getPointAtLength(Math.min(len, d + 3));
+        const deg = deliveredNow
+          ? 0
+          : Math.max(-14, Math.min(14, (Math.atan2(ahead.y - behind.y, ahead.x - behind.x) * 180) / Math.PI));
+        setRiderGeom({ x: pt.x, y: pt.y, angle: deg });
+        return;
+      }
+    }
+    const pt = cubicPoint(s);
+    setRiderGeom({ x: pt.x, y: pt.y, angle: deliveredNow ? 0 : cubicAngleDeg(s) });
+  }, [riderS, statusKey]);
 
   const handleAdvance = async () => {
     setBusy(true);
@@ -283,9 +311,9 @@ export function LiveOrderTracker({
   const stageIdx = Math.max(0, STAGES.findIndex((s) => s.key === order.status));
   const activeStage = STAGES[stageIdx] ?? STAGES[0];
 
-  const routeStrokePct = delivered ? 100 : Math.min(100, Math.round(riderT * 100));
-  const rider = cubicPoint(delivered ? 0.96 : riderT);
-  const riderAngle = delivered ? 0 : cubicAngleDeg(riderT);
+  const routeStrokePct = delivered ? 100 : Math.max(0, Math.min(100, riderS * 100));
+  const rider = riderGeom;
+  const riderAngle = riderGeom.angle;
   const totalQty = order.items.reduce((s, i) => s + i.quantity, 0);
 
   const heroClass = cancelled
@@ -540,8 +568,9 @@ export function LiveOrderTracker({
                   <rect x="404" y="64" width="66" height="28" rx="6" fill="#e4f4e4" />
                   <rect x="524" y="66" width="52" height="26" rx="6" fill="#e8f0fc" />
 
-                  {/* Remaining dashed road */}
+                  {/* Remaining dashed road (also geometry reference for exact arc-length sync) */}
                   <path
+                    ref={routePathRef}
                     d={ROUTE_PATH}
                     fill="none"
                     stroke="#b7cbe8"
@@ -551,7 +580,7 @@ export function LiveOrderTracker({
                     className={!delivered ? "tracker-dash-flow" : undefined}
                   />
 
-                  {/* Active travelled route synced exactly with riderT */}
+                  {/* Active travelled route — mathematically locked to the rider's exact arc-length */}
                   <path
                     d={ROUTE_PATH}
                     fill="none"
@@ -594,54 +623,95 @@ export function LiveOrderTracker({
                     />
                   </g>
 
-                  {/* Animated Bike / Scooter Rider Badge — rides right up to the Home door! */}
+                  {/* Swiggy/Zomato-style Delivery Partner Riding Scooter (synced pixel-tight to route line!) */}
                   <g
-                    transform={`translate(${rider.x.toFixed(1)}, ${rider.y.toFixed(1)}) rotate(${riderAngle.toFixed(1)})`}
+                    transform={`translate(${rider.x.toFixed(2)}, ${rider.y.toFixed(2)}) rotate(${riderAngle.toFixed(1)})`}
                   >
                     <g className={!delivered ? "tracker-scooter-bob" : undefined}>
                       {!delivered && (
                         <>
                           <line
-                            x1="-15"
-                            y1="-3"
-                            x2="-25"
-                            y2="-3"
+                            x1="-19"
+                            y1="-4"
+                            x2="-30"
+                            y2="-4"
                             stroke="#0959ec"
-                            strokeWidth="1.9"
+                            strokeWidth="2"
                             strokeLinecap="round"
                             className="tracker-speed-1"
                           />
                           <line
-                            x1="-14"
-                            y1="3"
-                            x2="-22"
-                            y2="3"
-                            stroke="#127241"
-                            strokeWidth="1.9"
+                            x1="-18"
+                            y1="2"
+                            x2="-27"
+                            y2="2"
+                            stroke="#baff32"
+                            strokeWidth="2"
                             strokeLinecap="round"
                             className="tracker-speed-2"
                           />
-                          <polygon points="10,-2 26,-9 26,9" fill="#baff32" opacity="0.34" />
+                          {/* Soft warm headlight beam ahead of the scooter */}
+                          <polygon points="13,-3 30,-11 30,9" fill="#baff32" opacity="0.32" />
                         </>
                       )}
+
+                      {/* Crisp white map pin pill badge framing the delivery partner */}
                       <circle
-                        r="11.5"
-                        fill="#baff32"
-                        stroke="#08193d"
-                        strokeWidth="2"
+                        r="15.5"
+                        fill="#ffffff"
+                        stroke={delivered ? "#127241" : "#0959ec"}
+                        strokeWidth="2.4"
                       />
-                      {/* Stylized bike/scooter icon */}
-                      <circle cx="-4" cy="3.8" r="2" fill="#08193d" />
-                      <circle cx="4.3" cy="3.8" r="2" fill="#08193d" />
+                      {/* Ground shadow */}
+                      <ellipse cx="0" cy="8.5" rx="9" ry="1.8" fill="#08193d" opacity="0.16" />
+
+                      {/* Insulated food delivery bag mounted on rear */}
+                      <rect x="-10.5" y="-5.5" width="7.2" height="7" rx="1.6" fill="#0959ec" />
+                      <rect x="-10.5" y="-5.5" width="7.2" height="2" rx="0.8" fill="#baff32" />
+                      <circle cx="-6.9" cy="-1.2" r="1" fill="#ffffff" />
+
+                      {/* Rider torso (leaning forward, royal-blue jacket) */}
                       <path
-                        d="M -4 1.8 H 1.8 L 3.8 -2.8 H 5.6 M -3.2 -1.8 H 0.4 L 1.4 1.6"
+                        d="M -2.5 2 L -1.2 -4.8 L 3.8 -3.6 L 2.2 2 Z"
+                        fill="#08193d"
+                      />
+                      {/* Arms reaching to handlebars */}
+                      <path
+                        d="M 1.8 -3.8 L 6.4 -2.2"
                         fill="none"
-                        stroke="#08193d"
-                        strokeWidth="1.6"
+                        stroke="#0959ec"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                      />
+
+                      {/* Helmet + glossy visor */}
+                      <circle cx="0.6" cy="-7.6" r="3.4" fill="#baff32" stroke="#08193d" strokeWidth="1" />
+                      <path
+                        d="M 1.4 -8.2 H 3.9 C 4.2 -7.2 3.8 -6.3 2.8 -6.2 H 1.2 Z"
+                        fill="#08193d"
+                      />
+
+                      {/* Scooter body chassis + front shield + handlebar */}
+                      <path
+                        d="M -9.2 4.6 H 4.5 L 6.2 -3.6 L 4.4 -4.4"
+                        fill="none"
+                        stroke={delivered ? "#127241" : "#0959ec"}
+                        strokeWidth="2.6"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
-                      <rect x="-6" y="-5" width="4" height="3.8" rx="1" fill="#0959ec" />
+                      <path
+                        d="M -8 2.2 H 3.6 L 5 5 H -8.5 Z"
+                        fill={delivered ? "#127241" : "#0959ec"}
+                      />
+                      {/* Tiny glowing headlamp */}
+                      <circle cx="7.4" cy="-1.6" r="1.2" fill="#facc15" />
+
+                      {/* Wheels with rims */}
+                      <circle cx="-6.5" cy="5.8" r="2.8" fill="#08193d" />
+                      <circle cx="-6.5" cy="5.8" r="1" fill="#e2e8f0" />
+                      <circle cx="6.2" cy="5.8" r="2.8" fill="#08193d" />
+                      <circle cx="6.2" cy="5.8" r="1" fill="#e2e8f0" />
                     </g>
                   </g>
                 </svg>

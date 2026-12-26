@@ -269,7 +269,10 @@ export function GenieWorkspace({
       .join(" ")
       .trim();
     if (!text) return;
-    if (text.startsWith("Invalid request for Genie")) {
+    const isInvalidReply =
+      text.startsWith("Invalid request for Genie") ||
+      /outside what i can help with/i.test(text);
+    if (isInvalidReply) {
       lastSpokenIdRef.current = last.id;
       enqueueSpeech(GENIE_INVALID_SCRIPT, {
         staticUrl: INVALID_AUDIO_PATH,
@@ -349,10 +352,11 @@ export function GenieWorkspace({
           }
 
           if (spoken) {
-            enqueueSpeech(spoken, {
-              staticUrl: text.startsWith("Invalid request for Genie")
-                ? INVALID_AUDIO_PATH
-                : undefined,
+            const isInvalidReply =
+              text.startsWith("Invalid request for Genie") ||
+              /outside what i can help with/i.test(text);
+            enqueueSpeech(isInvalidReply ? GENIE_INVALID_SCRIPT : spoken, {
+              staticUrl: isInvalidReply ? INVALID_AUDIO_PATH : undefined,
               messageId: last.id,
             });
           }

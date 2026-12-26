@@ -274,12 +274,8 @@ function playAudioUrl(
 async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
   if (gen !== queueGeneration) return;
 
-  // Signal immediately that this message is being prepared for simultaneous reveal
-  emitSpeechState({
-    isSpeaking: true,
-    messageId: job.messageId ?? null,
-    progress: 0,
-  });
+  // Keep text crisp while fetching audio (do NOT dim text at progress: 0 before real sound plays!)
+  // `playAudioUrl` / `playBrowserFallback` emits `messageId` + `progress: 0.01` on actual `onplay`.
 
   // 1. Instant playback path for pre-generated studio WAVs (<40 ms start!)
   if (job.staticUrl) {
@@ -332,7 +328,8 @@ async function drainQueue() {
   if (isProcessingQueue) return;
   isProcessingQueue = true;
   const gen = queueGeneration;
-  emitSpeechState({ isSpeaking: true, messageId: speechQueue[0]?.messageId ?? null, progress: 0 });
+  // Report speaking state for the header icon, without dimming any chat text until audio plays
+  emitSpeechState({ isSpeaking: true, messageId: null, progress: 0 });
 
   try {
     while (speechQueue.length > 0 && gen === queueGeneration) {
