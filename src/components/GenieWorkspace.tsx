@@ -56,6 +56,7 @@ import {
   enqueueSpeech,
   preloadStaticAudio,
   startTextSweep,
+  subscribeRevealComplete,
   subscribeSpeechProgress,
   unlockAudioPlayback,
   type SpeechProgressState,
@@ -137,6 +138,7 @@ export function GenieWorkspace({
     messageId: null,
     progress: 0,
   });
+  const [revealedDoneIds, setRevealedDoneIds] = useState<Set<string>>(() => new Set());
 
   const showToast = useCallback((kind: "ok" | "err", text: string) => {
     setToast({ kind, text });
@@ -191,8 +193,34 @@ export function GenieWorkspace({
   // Preload instant studio WAVs & subscribe to playback progress for L→R text animation
   useEffect(() => {
     preloadStaticAudio();
-    return subscribeSpeechProgress(setSpeechState);
+    const unsubProgress = subscribeSpeechProgress(setSpeechState);
+    const unsubDone = subscribeRevealComplete((doneId) => {
+      setRevealedDoneIds((prev) => {
+        if (prev.has(doneId)) return prev;
+        const next = new Set(prev);
+        next.add(doneId);
+        return next;
+      });
+    });
+    return () => {
+      unsubProgress();
+      unsubDone();
+    };
   }, []);
+
+  // If user mutes Voice while a reply is still waiting for audio, reveal it immediately via L→R sweep
+  useEffect(() => {
+    if (voiceOut || status !== "ready" || messages.length === 0) return;
+    const last = messages[messages.length - 1];
+    if (last.role !== "assistant" || revealedDoneIds.has(last.id)) return;
+    if (speechState.messageId === last.id && speechState.progress > 0) return;
+    const text = last.parts
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .join(" ")
+      .trim();
+    if (text) startTextSweep(last.id, text);
+  }, [voiceOut, status, messages, revealedDoneIds, speechState.messageId, speechState.progress]);
 
   // Instant Live Cart / Preview sync DIRECTLY from streamed tool outputs (no wait for turn end!)
   useEffect(() => {
@@ -402,6 +430,14 @@ export function GenieWorkspace({
     const trimmed = text.trim();
     if (!trimmed || isStreaming) return;
     unlockAudioPlayback();
+    // Ensure any earlier assistant messages stay permanently crisp before starting a new turn
+    setRevealedDoneIds((prev) => {
+      const next = new Set(prev);
+      for (const m of messages) {
+        if (m.role === "assistant") next.add(m.id);
+      }
+      return next;
+    });
     lastSentTextRef.current = trimmed;
     clearError();
     setInput("");
@@ -694,6 +730,7 @@ export function GenieWorkspace({
                 onClick={() => {
                   syncedToolCallIdsRef.current.clear();
                   lastSpokenIdRef.current = null;
+                  setRevealedDoneIds(new Set());
                   setMessages([]);
                   setActivePreview(null);
                   clearError();
@@ -787,6 +824,13 @@ export function GenieWorkspace({
             ) : (
               messages.map((message) => {
                 const isUser = message.role === "user";
+                let firstHiddenTextRendered = false;
+                const isDoneRevealing = revealedDoneIds.has(message.id);
+                const isActivelyRevealing =
+                  speechState.messageId === message.id && speechState.progress > 0;
+                const hideUntilSweepStarts =
+                  !isUser && !isDoneRevealing && !isActivelyRevealing;
+
                 return (
                   <div
                     key={message.id}
@@ -801,32 +845,75 @@ export function GenieWorkspace({
                     >
                       {message.parts.map((part, idx) => {
                         if (part.type === "text") {
-                          return isUser ? (
-                            <p key={idx} className="leading-relaxed">
-                              {part.text}
-                            </p>
-                          ) : (
+                          if (isUser) {
+                            return (
+                              <p key={idx} className="leading-relaxed">
+                                {part.text}
+                              </p>
+                            );
+                          }
+                          if (hideUntilSweepStarts) {
+                            if (firstHiddenTextRendered) return null;
+                            firstHiddenTextRendered = true;
+                            return (
+                              <div
+                                key={idx}
+                                role="status"
+                                aria-live="polite"
+                                className="relative overflow-hidden rounded-2xl border border-border bg-white px-4 py-3"
+                              >
+                                <div className="speech-bar-loading absolute left-0 top-0" aria-hidden="true" />
+                                <div className="flex items-center justify-between gap-3">
+                                  <div className="flex items-center gap-2 text-xs font-semibold text-spice">
+                                    <span className="flex items-center gap-1" aria-hidden="true">
+                                      <span className="h-1.5 w-1.5 rounded-full bg-spice animate-bounce [animation-delay:0ms]" />
+                                      <span className="h-1.5 w-1.5 rounded-full bg-spice animate-bounce [animation-delay:120ms]" />
+                                      <span className="h-1.5 w-1.5 rounded-full bg-spice animate-bounce [animation-delay:240ms]" />
+                                    </span>
+                                    <span>
+                                      {status === "ready" && voiceOut
+                                        ? "Syncing Genie voice…"
+                                        : "Preparing reply…"}
+                                    </span>
+                                  </div>
+                                  {status === "ready" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const fullText = message.parts
+                                          .filter((p): p is { type: "text"; text: string } => p.type === "text")
+                                          .map((p) => p.text)
+                                          .join(" ")
+                                          .trim();
+                                        startTextSweep(message.id, fullText);
+                                      }}
+                                      className="text-[11px] font-semibold text-ink-muted underline underline-offset-2 hover:text-spice"
+                                    >
+                                      Show now
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
                             <div
                               key={idx}
                               className="relative overflow-hidden rounded-2xl border border-border bg-white px-4 py-3"
                             >
-                              {speechState.messageId === message.id &&
-                                speechState.progress > 0 &&
-                                speechState.progress < 0.99 && (
-                                  <div
-                                    aria-hidden="true"
-                                    className="speech-wave-bar absolute left-0 top-0"
-                                    style={{
-                                      width: `${Math.min(100, Math.round(speechState.progress * 100))}%`,
-                                    }}
-                                  />
-                                )}
+                              {isActivelyRevealing && speechState.progress < 0.99 && (
+                                <div
+                                  aria-hidden="true"
+                                  className="speech-wave-bar absolute left-0 top-0"
+                                  style={{
+                                    width: `${Math.min(100, Math.round(speechState.progress * 100))}%`,
+                                  }}
+                                />
+                              )}
                               <MarkdownText
                                 content={part.text}
                                 speakingProgress={
-                                  speechState.messageId === message.id
-                                    ? speechState.progress
-                                    : null
+                                  isActivelyRevealing ? speechState.progress : null
                                 }
                               />
                             </div>

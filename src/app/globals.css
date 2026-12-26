@@ -1488,13 +1488,28 @@ main > div > section > div.rounded-2xl.bg-white {
   box-shadow: 0 0 0 1px rgba(9, 89, 236, 0.14);
 }
 .speech-word-upcoming {
-  opacity: 0.24;
+  opacity: 0;
 }
 .speech-wave-bar {
   height: 2px;
   background: linear-gradient(90deg, #0959ec 0%, #2078ff 72%, #baff32 100%);
   border-radius: 999px;
   transition: width 0.07s linear;
+}
+@keyframes speech-bar-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+.speech-bar-loading {
+  width: 34%;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, #0959ec 45%, #2078ff 75%, #baff32 100%);
+  animation: speech-bar-indeterminate 1.25s ease-in-out infinite;
 }
 
 /* Swiggy/Zomato-style animated live order tracker */

@@ -50,6 +50,8 @@ let sweepRaf: number | null = null;
 let sweepToken = 0;
 const preloadedStaticAudio = new Map<string, string>();
 const speechListeners = new Set<(state: SpeechProgressState) => void>();
+const revealCompleteListeners = new Set<(messageId: string) => void>();
+let currentJobMessageId: string | null = null;
 let currentSpeechState: SpeechProgressState = {
   isSpeaking: false,
   messageId: null,
@@ -117,6 +119,20 @@ export function subscribeSpeechProgress(
   };
 }
 
+export function subscribeRevealComplete(
+  cb: (messageId: string) => void
+): () => void {
+  revealCompleteListeners.add(cb);
+  return () => {
+    revealCompleteListeners.delete(cb);
+  };
+}
+
+function notifyRevealComplete(messageId?: string | null) {
+  if (!messageId) return;
+  for (const listener of revealCompleteListeners) listener(messageId);
+}
+
 function clearSweepLoop() {
   sweepToken += 1;
   if (sweepRaf !== null && typeof window !== "undefined") {
@@ -160,6 +176,7 @@ export function startTextSweep(messageId: string, rawText: string) {
       sweepRaf = window.requestAnimationFrame(step);
     } else {
       sweepRaf = null;
+      notifyRevealComplete(messageId);
       emitSpeechState({
         isSpeaking: isProcessingQueue,
         messageId: null,
@@ -192,8 +209,11 @@ export function preloadStaticAudio() {
 }
 
 export function stopSpeaking() {
+  const prevMsgId = currentJobMessageId || currentSpeechState.messageId;
   queueGeneration += 1;
+  const queuedIds = speechQueue.map((j) => j.messageId).filter(Boolean) as string[];
   speechQueue.length = 0;
+  currentJobMessageId = null;
   isProcessingQueue = false;
   clearProgressLoops();
   if (currentAbort) {
@@ -212,6 +232,8 @@ export function stopSpeaking() {
     currentBlobUrl = null;
   }
   emitSpeechState({ isSpeaking: false, messageId: null, progress: 0 });
+  if (prevMsgId) notifyRevealComplete(prevMsgId);
+  for (const id of queuedIds) notifyRevealComplete(id);
 }
 
 function cleanSpeechText(raw: string): string {
@@ -294,7 +316,7 @@ function playAudioUrl(
   });
 }
 
-function trimToNaturalLength(clean: string, maxChars = 260): string {
+function trimToNaturalLength(clean: string, maxChars = 240): string {
   if (clean.length <= maxChars) return clean;
   const slice = clean.slice(0, maxChars);
   const lastEnd = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
@@ -332,20 +354,32 @@ async function fetchAoedeAudioBlob(
 
 async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
   if (gen !== queueGeneration) return;
+  currentJobMessageId = job.messageId ?? null;
 
   // 1. Instant playback path for pre-generated studio Aoede WAVs (<40 ms start!)
   if (job.staticUrl) {
     const src = preloadedStaticAudio.get(job.staticUrl) || job.staticUrl;
     const ok = await playAudioUrl(src, gen, job.messageId);
-    if (ok || gen !== queueGeneration) return;
+    if (ok || gen !== queueGeneration) {
+      if (ok) notifyRevealComplete(job.messageId);
+      currentJobMessageId = null;
+      return;
+    }
   }
 
   // 2. Single quota-friendly cloud Gemini TTS call locked strictly to `Aoede`
-  //    (Avoids 3x RPM quota burn while keeping text-to-voice sweep smoothly synced!)
   const clean = cleanSpeechText(job.text);
-  if (!clean) return;
-  const concise = trimToNaturalLength(clean, 260);
-  if (!concise) return;
+  if (!clean) {
+    notifyRevealComplete(job.messageId);
+    currentJobMessageId = null;
+    return;
+  }
+  const concise = trimToNaturalLength(clean, 240);
+  if (!concise) {
+    notifyRevealComplete(job.messageId);
+    currentJobMessageId = null;
+    return;
+  }
 
   const ac = new AbortController();
   currentAbort = ac;
@@ -355,29 +389,35 @@ async function runSingleJob(job: SpeechJob, gen: number): Promise<void> {
     if (blob && gen === queueGeneration) {
       const url = URL.createObjectURL(blob);
       currentBlobUrl = url;
-      await playAudioUrl(url, gen, job.messageId);
+      const played = await playAudioUrl(url, gen, job.messageId);
       if (currentBlobUrl === url) {
         URL.revokeObjectURL(url);
         currentBlobUrl = null;
       }
-      return;
+      if (played) {
+        notifyRevealComplete(job.messageId);
+        return;
+      }
     }
 
     // If cloud TTS was temporarily unavailable on e.g. place_order, still play preloaded Aoede clip!
     if (job.fallbackStaticUrl && gen === queueGeneration) {
       const src = preloadedStaticAudio.get(job.fallbackStaticUrl) || job.fallbackStaticUrl;
       const ok = await playAudioUrl(src, gen, job.messageId);
-      if (ok) return;
+      if (ok) {
+        notifyRevealComplete(job.messageId);
+        return;
+      }
     }
 
     // Always run the blue left-to-right text animation even if cloud TTS quota is temporarily exhausted!
     if (job.messageId && gen === queueGeneration) {
       startTextSweep(job.messageId, concise);
-      // Wait briefly while the sweep starts smoothly before draining queue
       await new Promise((r) => setTimeout(r, 120));
     }
   } finally {
     if (currentAbort === ac) currentAbort = null;
+    if (currentJobMessageId === (job.messageId ?? null)) currentJobMessageId = null;
   }
 }
 
