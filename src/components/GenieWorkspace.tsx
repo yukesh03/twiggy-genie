@@ -444,42 +444,113 @@ export function GenieWorkspace({
             const restPart = c.restaurant?.name ? ` from ${c.restaurant.name}` : "";
             spoken = `Here is your order preview${restPart}. Items: ${itemsStr}. Total: ${c.pricing.total} rupees. Estimated delivery time: ${c.etaMinutes ?? 25} minutes. Delivery address: ${user.address}.`;
           } else if (dishesPart?.output) {
-            // Speak intro ("Here are a few great <dish> options available nearby.") + top 3 safe picks + closing question
-            const rawList = (dishesPart.output.dishes ?? dishesPart.output.menu ?? []) as EvaluatedDish[];
-            const fallbackRestName = (dishesPart.output.restaurant as { name?: string } | undefined)?.name ?? "";
-            const topThree = rawList
-              .filter((d) => d.isSafeForUser !== false)
-              .slice(0, 3);
-            if (topThree.length > 0) {
-              const prevUserMsg = [...messages]
+            const menuRest = dishesPart.output.restaurant as
+              | {
+                  name?: string;
+                  city?: string;
+                  distanceKm?: number;
+                  isOpen?: boolean;
+                }
+              | undefined;
+            const isCrossCityOrOutOfRange =
+              Boolean(
+                menuRest?.city &&
+                  menuRest.city.trim().toLowerCase() !== user.city.trim().toLowerCase()
+              ) ||
+              Number(menuRest?.distanceKm ?? 0) > 25 ||
+              /different city|outside.{0,25}(?:25\s*km|delivery radius)|cross-city|out-of-range/i.test(
+                text
+              );
+            const isRefusalOrClosed =
+              menuRest?.isOpen === false ||
+              /can'?t (?:auto-)?add|cannot (?:auto-)?add|cannot offer|currently \*?\*?closed|violates your safety|couldn'?t find/i.test(
+                text
+              );
+
+            if (isCrossCityOrOutOfRange) {
+              const localRestPart = [...toolParts]
                 .reverse()
-                .find((m) => m.role === "user");
-              const prevUserText =
-                prevUserMsg?.parts
-                  .filter((p): p is { type: "text"; text: string } => p.type === "text")
-                  .map((p) => p.text)
-                  .join(" ")
-                  .toLowerCase() ?? "";
-              const rawSubject =
-                (typeof dishesPart.input?.query === "string" && dishesPart.input.query.trim()) ||
-                (typeof dishesPart.input?.cuisine === "string" && dishesPart.input.cuisine.trim()) ||
-                (prevUserText.match(
-                  /\b(masala dosa|mysore dosa|dosa|idli|vada|upma|biryani|paneer|prawn|chicken|mutton|egg|fried rice|noodles|chinese|south indian|north indian|street food|chaat|dessert|sweet|paratha|chole bhature|pav bhaji|khichdi|salad|jain)\b/i
-                )?.[1] ?? "");
-              const cleanSubject = rawSubject
-                .replace(/\b(under|below|within|spicy|mild|please|order|show|me|for|in|no|veg|nonveg)\b/gi, "")
-                .replace(/\s+/g, " ")
-                .trim();
-              const intro = cleanSubject
-                ? `Here are a few great ${cleanSubject} options available nearby.`
-                : "Here are a few great options available nearby.";
-              const ordinals = ["First", "Second", "Third"];
-              const entries = topThree.map((d, idx) => {
-                const rest = d.restaurantName || fallbackRestName;
-                const fromPart = rest ? ` from ${rest}` : "";
-                return `${ordinals[idx]}, ${d.name}${fromPart}, ${d.price} rupees, ${d.etaMinutes} minutes.`;
-              });
-              spoken = `${intro} ${entries.join(" ")} Which one would you like to have?`;
+                .find(
+                  (tp) =>
+                    tp.type === "tool-search_restaurants" &&
+                    tp.output?.ok &&
+                    Array.isArray(tp.output.restaurants)
+                );
+              const localRests = (
+                (localRestPart?.output?.restaurants as Array<{
+                  name?: string;
+                  city?: string;
+                  estimatedEtaMinutes?: number;
+                }>) ?? []
+              )
+                .filter(
+                  (r) =>
+                    !r.city ||
+                    r.city.trim().toLowerCase() === user.city.trim().toLowerCase()
+                )
+                .slice(0, 3);
+
+              if (menuRest?.name && menuRest?.city) {
+                const distKm = Math.round(Number(menuRest.distanceKm ?? 0));
+                const distClause = distKm > 0 ? `, about ${distKm} kilometers away from ${user.city}` : "";
+                const intro = `I can't auto-add ${menuRest.name} because it is located in ${menuRest.city}${distClause}, outside the typical 25 kilometer delivery radius.`;
+                if (localRests.length > 0) {
+                  const ordinals = ["First", "Second", "Third"];
+                  const alts = localRests
+                    .map((r, i) => {
+                      const etaPart = r.estimatedEtaMinutes ? `, ${r.estimatedEtaMinutes} minutes` : "";
+                      return `${ordinals[i]}, ${r.name}${etaPart}.`;
+                    })
+                    .join(" ");
+                  spoken = `${intro} Here are open local options in ${user.city}. ${alts} Which one would you like to see?`;
+                } else {
+                  spoken = `${intro} Would you like to see open restaurants in ${user.city} instead?`;
+                }
+              } else {
+                // Speak Genie's exact cross-city refusal text directly — never read out-of-range dishes
+                spoken = text;
+              }
+            } else if (isRefusalOrClosed) {
+              // Speak refusal / closed-kitchen explanation directly — never read blocked dishes
+              spoken = text;
+            } else {
+              // Speak intro ("Here are a few great <dish> options available nearby.") + top 3 safe picks + closing question
+              const rawList = (dishesPart.output.dishes ?? dishesPart.output.menu ?? []) as EvaluatedDish[];
+              const fallbackRestName = menuRest?.name ?? "";
+              const topThree = rawList
+                .filter((d) => d.isSafeForUser !== false)
+                .slice(0, 3);
+              if (topThree.length > 0) {
+                const prevUserMsg = [...messages]
+                  .reverse()
+                  .find((m) => m.role === "user");
+                const prevUserText =
+                  prevUserMsg?.parts
+                    .filter((p): p is { type: "text"; text: string } => p.type === "text")
+                    .map((p) => p.text)
+                    .join(" ")
+                    .toLowerCase() ?? "";
+                const rawSubject =
+                  (typeof dishesPart.input?.query === "string" && dishesPart.input.query.trim()) ||
+                  (typeof dishesPart.input?.cuisine === "string" && dishesPart.input.cuisine.trim()) ||
+                  (prevUserText.match(
+                    /\b(masala dosa|mysore dosa|dosa|idli|vada|upma|biryani|paneer|prawn|chicken|mutton|egg|fried rice|noodles|chinese|south indian|north indian|street food|chaat|dessert|sweet|paratha|chole bhature|pav bhaji|khichdi|salad|jain)\b/i
+                  )?.[1] ?? "");
+                const cleanSubject = rawSubject
+                  .replace(/\b(under|below|within|spicy|mild|please|order|show|me|for|in|no|veg|nonveg)\b/gi, "")
+                  .replace(/\s+/g, " ")
+                  .trim();
+                const intro = cleanSubject
+                  ? `Here are a few great ${cleanSubject} options available nearby.`
+                  : "Here are a few great options available nearby.";
+                const ordinals = ["First", "Second", "Third"];
+                const entries = topThree.map((d, idx) => {
+                  const rest = d.restaurantName || fallbackRestName;
+                  const fromPart = rest ? ` from ${rest}` : "";
+                  return `${ordinals[idx]}, ${d.name}${fromPart}, ${d.price} rupees, ${d.etaMinutes} minutes.`;
+                });
+                spoken = `${intro} ${entries.join(" ")} Which one would you like to have?`;
+              }
             }
           }
 
