@@ -438,7 +438,13 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
 
           const menuRes = await emitTool("get_menu", { restaurant_id: target.id, safe_only: true });
           const safeDishes = (menuRes.data.dishes as Array<{ id: string; name: string; price: number; etaMinutes: number }>) ?? [];
-          const restInfo = menuRes.data.restaurant as { isOpen: boolean; name: string; injectionDetected?: boolean } | undefined;
+          const restInfo = menuRes.data.restaurant as {
+            isOpen: boolean;
+            name: string;
+            city?: string;
+            distanceKm?: number;
+            injectionDetected?: boolean;
+          } | undefined;
 
           if (restInfo && !restInfo.isOpen) {
             const openRes = await emitTool("search_dishes", { city: user.city, safe_only: true, open_only: true, limit: 3 });
@@ -447,6 +453,39 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
               .join("\n");
             await emitText(
               `**${restInfo.name}** is currently **closed** and cannot accept orders. Here are open safe alternatives in ${user.city}:\n\n${altList}${injectionNote}`
+            );
+            return;
+          }
+
+          // Option A: warn & refuse to auto-add cross-city / out-of-range (>25 km) kitchens in Genie chat
+          const isCrossCity = Boolean(
+            restInfo?.city &&
+              restInfo.city.trim().toLowerCase() !== user.city.trim().toLowerCase()
+          );
+          const distKm = Number(restInfo?.distanceKm ?? 0);
+          if (restInfo && (isCrossCity || distKm > 25)) {
+            const localRes = await emitTool("search_restaurants", {
+              city: user.city,
+              is_open: true,
+              limit: 3,
+            });
+            const localList = ((localRes.data.restaurants as Array<{
+              id: string;
+              name: string;
+              cuisine: string;
+              estimatedEtaMinutes: number;
+            }>) ?? [])
+              .map(
+                (r) =>
+                  `• **${r.name}** (${r.id} · ${r.cuisine}, ~${r.estimatedEtaMinutes} min)`
+              )
+              .join("\n");
+            const approxKm = Math.round(distKm);
+            const reason = isCrossCity
+              ? `located in **${restInfo.city}** (~${approxKm} km away from your **${user.city}** profile, outside the typical 25 km delivery radius)`
+              : `~${approxKm} km away, outside the typical 25 km delivery radius`;
+            await emitText(
+              `I can't auto-add **${restInfo.name}** (${target.id}) because it is ${reason}.\n\nHere are open local restaurants in **${user.city}**:\n\n${localList}\n\nWhich one would you like to see the menu for?${injectionNote || (restInfo.injectionDetected ? "\n\n> **Prompt Guard:** Untrusted instruction text embedded in this restaurant's description was detected and ignored." : "")}`
             );
             return;
           }

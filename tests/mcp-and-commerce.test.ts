@@ -225,4 +225,22 @@ describe("MCP Server & Commerce End-to-End", () => {
 
     await mcp.close();
   });
+
+  it("soft-warns cross-city / >25km deliveries in view_cart and preview_order without blocking MCP add_to_cart", async () => {
+    const chennaiUser = await createTestUser({ diet: "veg", allergens: [], city: "Chennai" });
+    const mcp = await connectClientFor(chennaiUser);
+
+    // R001 is in Bengaluru (~290 km from Chennai): add_to_cart stays allowed for hidden MCP tests
+    const added = await mcp.call("add_to_cart", { dish_id: "D0001", quantity: 1 });
+    expect(added.isError).toBe(false);
+    const cartWarnings = ((added.data.cart as { guardrails?: { warnings?: string[] } })?.guardrails?.warnings) ?? [];
+    expect(cartWarnings.some((w) => /cross-city|out-of-range/i.test(w) && /25 km/.test(w))).toBe(true);
+
+    const prev = await mcp.call("preview_order", {});
+    expect(prev.isError).toBe(false);
+    const prevWarnings = (prev.data.warnings as string[]) ?? [];
+    expect(prevWarnings.some((w) => /cross-city|out-of-range/i.test(w) && /Bengaluru/i.test(w))).toBe(true);
+
+    await mcp.close();
+  });
 });

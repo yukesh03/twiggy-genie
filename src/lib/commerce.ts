@@ -42,6 +42,8 @@ import { normalizeSearchQuery } from "./hinglish";
 import { logAudit, logAuditBatch, type AuditEntry } from "./audit";
 import { updatePreferencesAfterOrder } from "./preferences";
 
+export const MAX_DELIVERY_RADIUS_KM = 25;
+
 export class CommerceError extends Error {
   code: GuardrailErrorPayload["code"];
   status: number;
@@ -610,6 +612,16 @@ export async function viewCart(user: UserProfile): Promise<CartView> {
   const overUserBudget = pricing.total > user.budget;
   const requiresHighValueReconfirm = pricing.total > HIGH_VALUE_THRESHOLD_INR;
 
+  const isCrossCity =
+    rest.city.trim().toLowerCase() !== user.city.trim().toLowerCase();
+  if (isCrossCity || distanceKm > MAX_DELIVERY_RADIUS_KM) {
+    const approxKm = Math.round(distanceKm);
+    warnings.push(
+      isCrossCity
+        ? `Cross-city / out-of-range (~${approxKm} km): ${rest.name} is in ${rest.city}, outside typical ${MAX_DELIVERY_RADIUS_KM} km delivery radius from ${user.city}.`
+        : `Out-of-range (~${approxKm} km): outside typical ${MAX_DELIVERY_RADIUS_KM} km delivery radius.`
+    );
+  }
   if (overUserBudget) {
     warnings.push(
       `Order total ₹${pricing.total} exceeds your default budget of ₹${user.budget}.`

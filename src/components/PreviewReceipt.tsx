@@ -166,6 +166,24 @@ export function PreviewReceipt({
           </span>
         </div>
 
+        {preview.warnings
+          .filter(
+            (w) =>
+              !(
+                preview.guardrails.requires_high_value_reconfirm &&
+                /high-value order/i.test(w)
+              )
+          )
+          .map((w, i) => (
+            <div
+              key={i}
+              className="flex items-start gap-2 rounded-xl border border-saffron/35 bg-saffron-soft/80 px-3 py-2 text-xs text-ink"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-saffron" aria-hidden="true" />
+              <span>{w}</span>
+            </div>
+          ))}
+
         {preview.guardrails.requires_high_value_reconfirm && (
           <div className="flex items-start gap-2 rounded-xl border border-saffron/40 bg-saffron-soft px-3 py-2 text-xs text-ink">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-saffron" aria-hidden="true" />
