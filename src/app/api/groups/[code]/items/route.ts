@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { addItemToGroup, removeGroupItem } from "@/lib/groups";
 import { CommerceError } from "@/lib/commerce";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -11,6 +12,8 @@ export async function POST(
 ) {
   try {
     const { code } = await context.params;
+    const jsonBody = await readJsonBody(req);
+    if (!jsonBody.ok) return jsonBody.response;
     const parsed = z
       .object({
         member_id: z.string().min(1),
@@ -18,7 +21,7 @@ export async function POST(
         quantity: z.number().int().min(1).max(20).optional().default(1),
         notes: z.string().max(150).optional(),
       })
-      .safeParse(await req.json());
+      .safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json({ ok: false, message: "Invalid group item." }, { status: 400 });
     }

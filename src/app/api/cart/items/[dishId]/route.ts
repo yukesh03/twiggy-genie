@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authenticateRequest } from "@/lib/auth";
 import { CommerceError, removeCartItem, updateCartItemQuantity } from "@/lib/commerce";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -18,9 +19,11 @@ export async function PATCH(
   }
   try {
     const { dishId } = await context.params;
+    const jsonBody = await readJsonBody(req);
+    if (!jsonBody.ok) return jsonBody.response;
     const parsed = z
       .object({ quantity: z.number().int().min(0).max(30) })
-      .safeParse(await req.json());
+      .safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json(
         { ok: false, code: "VALIDATION_ERROR", message: "Quantity must be 0–30." },

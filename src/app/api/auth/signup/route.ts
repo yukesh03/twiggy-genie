@@ -11,6 +11,7 @@ import {
   normalizeDiet,
 } from "@/lib/guardrails";
 import { buildSessionCookieOptions, issueTokenForUser, toUserProfile } from "@/lib/auth";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -27,7 +28,9 @@ const signupSchema = z.object({
 
 export async function POST(req: Request) {
   try {
-    const parsed = signupSchema.safeParse(await req.json());
+    const jsonBody = await readJsonBody(req);
+    if (!jsonBody.ok) return jsonBody.response;
+    const parsed = signupSchema.safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json(
         { ok: false, code: "VALIDATION_ERROR", message: "Please check your signup details.", issues: parsed.error.issues },

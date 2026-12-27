@@ -241,6 +241,14 @@ describe("MCP Server & Commerce End-to-End", () => {
     const prevWarnings = (prev.data.warnings as string[]) ?? [];
     expect(prevWarnings.some((w) => /cross-city|out-of-range/i.test(w) && /Bengaluru/i.test(w))).toBe(true);
 
+    // get_menu also includes real dataset-backed local alternatives to prevent LLM hallucinations
+    const menu = await mcp.call("get_menu", { restaurant_id: "R001" });
+    expect(menu.isError).toBe(false);
+    expect(String(menu.data.delivery_warning ?? "")).toMatch(/cross-city|25 km/i);
+    const alts = (menu.data.local_open_alternatives as Array<{ id: string; city: string }>) ?? [];
+    expect(alts.length).toBeGreaterThanOrEqual(1);
+    expect(alts.every((alt) => alt.city === "Chennai")).toBe(true);
+
     await mcp.close();
   });
 });

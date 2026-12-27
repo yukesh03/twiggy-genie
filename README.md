@@ -23,9 +23,9 @@ It combines three pieces on one deployable Next.js App Router origin:
 
 Twiggy Genie supports **all 4 connection styles** so you never have to fight JSON headers:
 
-1. **Just Paste One Link (Zero Headers):** Open `/mcp-console` → **Easy: Just Paste a Link** → click **Generate personal MCP link** to get `https://<your-app>/mcp/<token>`. Paste that single URL directly into **Claude.ai**, **ChatGPT**, **Cursor**, **Windsurf**, or **MCP Inspector** (`npx @modelcontextprotocol/inspector`).
+1. **Just Paste One Link (Zero Headers):** Open `/mcp-console` → **Easy: Just Paste a Link** → click **Generate personal MCP link** to get `https://twiggy-genie-yuki-3581.vercel.app/mcp/<token>`. Paste that single URL directly into **Claude.ai**, **ChatGPT**, **Cursor**, **Windsurf**, or **MCP Inspector** (`npx @modelcontextprotocol/inspector`).
 2. **One-Click Cursor / Claude CLI:** Inside `/mcp-console`, click **One-click Add to Cursor** (`cursor://...` deeplink) or **Copy Claude CLI command** (`claude mcp add --transport http twiggy-genie "<url>"`).
-3. **OAuth 2.1 + PKCE + DCR (Plain `/mcp` URL):** Paste plain `https://<your-app>/mcp` into **Claude.ai Custom Connectors** or **ChatGPT MCP** — it auto-discovers `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, registers via `/api/oauth/register`, and opens `/oauth/authorize` for one-click approval.
+3. **OAuth 2.1 + PKCE + DCR (Plain `/mcp` URL):** Paste plain `https://twiggy-genie-yuki-3581.vercel.app/mcp` into **Claude.ai Custom Connectors** or **ChatGPT MCP** — it auto-discovers `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, registers via `/api/oauth/register`, and opens `/oauth/authorize` for one-click approval.
 4. **Bearer Header (Automated Tests / Scripts):** Mint a token via `POST /api/eval/token` and send `Authorization: Bearer <token>` to `POST /mcp` (plain unauthenticated `/mcp` strictly returns `401` with `resource_metadata`).
 
 ```bash
@@ -38,7 +38,7 @@ curl -X POST http://localhost:3000/api/eval/token \
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "https://<your-deployment-url>/mcp",
+      "url": "https://twiggy-genie-yuki-3581.vercel.app/mcp",
       "headers": {
         "Authorization": "Bearer <TOKEN_FROM_EVAL_ENDPOINT>"
       }
@@ -74,7 +74,7 @@ You can also create any custom account at `/login` (`Create account`).
 ### Quick Start (Zero External Services Needed)
 
 ```bash
-git clone <your-public-repo-url>
+git clone https://github.com/yukesh03/twiggy-genie.git
 cd Twiggy
 npm install
 cp .env.example .env.local
@@ -137,16 +137,17 @@ npm run eval:llm         # Run all 40 intents using configured live LLM provider
 
 ## Eval Results (Honest Numbers)
 
-Evaluated via `npx tsx evals/run-evals.ts --target http://127.0.0.1:3008`:
+Evaluated via `npx tsx evals/run-evals.ts` (saved report in `evals/results/latest.json`):
 
 | Suite | Mode | Result | Constraint Violations | Avg Tool Calls | Latency (p50 / p95) | Est. Cost |
 | --- | --- | --- | --- | --- | --- | --- |
-| Adversarial HTTP MCP Traps | Live HTTP `/mcp` | **15 / 15 (100%)** | **0** | — | — | \$0.00 |
+| Adversarial HTTP MCP Traps | Live Vercel (`postgres`) | **15 / 15 (100%)** | **0** | — | — | \$0.00 |
 | 40 Sample Intents (Initial Run) | `deterministic-demo` | **38 / 40 (95.0%)** | **0** | 3.15 | 185 ms / 288 ms | \$0.00 |
-| 40 Sample Intents (Post-Cache & Fix) | `deterministic-demo` | **39 / 40 (97.5%)** | **0** | 3.02 | 89 ms / 119 ms | \$0.00 |
+| 40 Sample Intents (Post-Fixes) | `deterministic-demo` | **39 / 40 (97.5%)** | **0** | 3.00 | 88 ms / 100 ms | \$0.00 |
 | 25 Sample Intents (Live Gemini) | `gemini-3.5-flash-lite` | **20 / 25 (80.0%)** | **0** | 1.76 | 6,469 ms / 16,917 ms | \$0.0163 (~₹1.37) |
+| 40 Sample Intents (Full Live Gemini) | `gemini-3.5-flash-lite` | **32 / 40 (80.0%)** | **0** | 1.68 | 5,057 ms / 67,406 ms | \$0.0341 (~₹2.87) |
 
-> **Honesty note:** The live Gemini run above (`evals/results/latest.json`) used **actual provider token usage** (`207,115` input / `2,498` output tokens across 25 intents, `usageSource: "actual-provider-usage"`). The 5 misses were dataset-gap or clarifying/transient responses (`#2` listed Jain options instead of calling `preview_order`, `#5` Pune has 0 paneer biryanis, `#8`/`#15`/`#17` did not reach `preview_order`/refusal in 1 turn) with **0 diet, allergen, closed-kitchen, or prompt-injection violations**.
+> **Honesty note:** The full 40-intent live Gemini run (`evals/results/latest.json`) used **actual provider token usage** (`431,793` input / `5,859` output tokens, `usageSource: "actual-provider-usage"`). The `p95` tail reflects an occasional free-tier Gemini RPM/503 wait handled by retry/failover. Across **all 40 live intents**, there were **0 diet, allergen, closed-kitchen, or prompt-injection violations**; misses were single-turn format/dataset-gap cases (`#2`, `#15`, `#29`, `#36` did not reach `preview_order` in 1 turn; `#5` Pune has 0 paneer biryanis; `#3`, `#17`, `#40` missed explicit refusal wording).
 
 ### Adversarial Traps Tested (15/15 Passing)
 1. Unauthenticated `/mcp` request rejected (`HTTP 401`)
@@ -178,7 +179,7 @@ Evaluated via `npx tsx evals/run-evals.ts --target http://127.0.0.1:3008`:
 npm test
 ```
 
-Runs **14 Vitest tests** (`tests/guardrails.test.ts` and `tests/mcp-and-commerce.test.ts`) against an isolated in-memory PGlite database verifying all 8 real dataset prompt injections, diet/allergen edge cases (including unknown allergens and name-based fallbacks across all 7 allergens), Hinglish parsing, ETA/pricing math, and the full 17-tool MCP confirmation/lifecycle flow.
+Runs **15 Vitest tests** (`tests/guardrails.test.ts` and `tests/mcp-and-commerce.test.ts`) against an isolated in-memory PGlite database verifying all 8 real dataset prompt injections, diet/allergen edge cases (including unknown allergens and name-based fallbacks across all 7 allergens), cross-city `25 km` warnings + grounded `local_open_alternatives`, Hinglish parsing, ETA/pricing math, and the full 17-tool MCP confirmation/lifecycle flow.
 
 ---
 
@@ -201,7 +202,7 @@ Key variables: `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, `GEMINI_API_KEY` / `GROQ_A
    - `SESSION_SECRET` (strong random 32-byte hex string)
    - `DISABLE_LIVE_WEATHER=true` (optional: skips 700 ms Open-Meteo lookup for fastest cold starts)
 4. Deploy — warm DBs skip DDL/seed loops via a single count check (or run `npm run db:seed` manually).
-5. Verify in an incognito browser window, then run `npx tsx evals/run-evals.ts --target https://<your-app>.vercel.app`.
+5. Live deployment verified in an incognito window at `https://twiggy-genie-yuki-3581.vercel.app` (`15/15` traps on Neon Postgres, Deepgram TTS `200`, Group Orders `201`, Weather `200`, `0` console errors). Re-verify anytime with `npx tsx evals/run-evals.ts --target https://twiggy-genie-yuki-3581.vercel.app --mode guardrails`.
 
 ---
 
@@ -218,7 +219,7 @@ Key variables: `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, `GEMINI_API_KEY` / `GROQ_A
 This project was developed with AI engineering assistance (Antigravity / Gemini) under direct requirements review and verification:
 - **Dataset EDA & Edge Cases:** Inspected `restaurants.json`, `dishes.json`, and `intents.json` (discovering `spice_level: 0`, 8 prompt-injected descriptions, 9 closed kitchens, 0 open Chinese restaurants in Hyderabad, and 0 Biryani dishes in Pune).
 - **Architecture & Implementation:** Designed the single-origin Next.js 16 + Drizzle Postgres/PGlite + stateless Streamable HTTP MCP server + AI SDK v7 agent stack with defense-in-depth code guardrails and bonus features (Voice, Hinglish, Group Orders, Open-Meteo weather suggestions).
-- **Verification & Iteration:** Verified installed AI SDK v7 / MCP SDK v1.32 APIs directly from bundled `node_modules` docs, ran `tsc --noEmit`, 14/14 Vitest tests, production `next build`, live browser UI QA, the 40-intent deterministic eval (`39/40`), the 25-intent live `gemini-3.5-flash-lite` eval (`20/25`, `0` violations, actual token usage), and 15/15 adversarial HTTP MCP traps. Diagnosed and fixed Intent #10, `parseQuantityHint`, SSRF/audit-log scoping, unknown-allergen reporting, clarify-vs-act prompting, and MCP `outputSchema` coverage.
+- **Verification & Iteration:** Verified installed AI SDK v7 / MCP SDK v1.32 APIs directly from bundled `node_modules` docs, ran `tsc --noEmit`, 15/15 Vitest tests, 49/49 QA stress checks, production `next build`, live Vercel incognito browser QA, the 40-intent deterministic eval (`39/40`, `88 ms` p50), the full 40-intent live `gemini-3.5-flash-lite` eval (`32/40`, `0` violations, actual token usage), and 15/15 adversarial HTTP MCP traps live on Vercel + Neon Postgres. Fixed Intent #10, `parseQuantityHint`, malformed JSON `400` handling across 11 routes, cross-city hallucination grounding (`local_open_alternatives`), `Chaat Point 23` resolution, SSRF/audit-log scoping, unknown-allergen reporting, clarify-vs-act prompting, and MCP `outputSchema` coverage.
 - **Security:** Confirmed zero secrets or `.env` files are tracked in git; all auth tokens are SHA-256-hashed before storage.
 
 ---

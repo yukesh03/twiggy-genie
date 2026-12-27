@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authenticateRequest } from "@/lib/auth";
 import { isValidRedirectUri, signAuthCode } from "@/lib/oauth";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -22,7 +23,9 @@ export async function POST(req: Request) {
     );
   }
 
-  const parsed = approveSchema.safeParse(await req.json());
+  const jsonBody = await readJsonBody(req);
+  if (!jsonBody.ok) return jsonBody.response;
+  const parsed = approveSchema.safeParse(jsonBody.data);
   if (!parsed.success || !isValidRedirectUri(parsed.data.redirect_uri)) {
     return NextResponse.json(
       { ok: false, message: "Invalid OAuth redirect_uri or parameters." },

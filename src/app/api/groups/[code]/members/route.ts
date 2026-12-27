@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { addGroupMember } from "@/lib/groups";
 import { CommerceError } from "@/lib/commerce";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -11,13 +12,15 @@ export async function POST(
 ) {
   try {
     const { code } = await context.params;
+    const jsonBody = await readJsonBody(req);
+    if (!jsonBody.ok) return jsonBody.response;
     const parsed = z
       .object({
         name: z.string().min(1).max(40),
         diet: z.string().optional(),
         allergens: z.array(z.string()).optional(),
       })
-      .safeParse(await req.json());
+      .safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json({ ok: false, message: "Enter your name." }, { status: 400 });
     }

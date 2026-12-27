@@ -12,6 +12,7 @@ import {
 } from "@/lib/guardrails";
 import { issueTokenForUser } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,7 +43,18 @@ const CORS = {
  */
 export async function POST(req: Request) {
   try {
-    const rawBody = await req.json();
+    const jsonBody = await readJsonBody(req);
+    if (!jsonBody.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "VALIDATION_ERROR",
+          message: "Invalid JSON request body.",
+        },
+        { status: 400, headers: CORS }
+      );
+    }
+    const rawBody = jsonBody.data;
     const parsed = evalTokenBodySchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(

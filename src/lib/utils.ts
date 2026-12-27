@@ -21,6 +21,30 @@ export function safeJsonParse<T>(raw: string, fallback: T): T {
   }
 }
 
+export async function readJsonBody(
+  req: Request
+): Promise<
+  | { ok: true; data: unknown }
+  | { ok: false; response: Response }
+> {
+  try {
+    const data = await req.json();
+    return { ok: true, data };
+  } catch {
+    return {
+      ok: false,
+      response: new Response(
+        JSON.stringify({
+          ok: false,
+          code: "VALIDATION_ERROR",
+          message: "Invalid JSON request body.",
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      ),
+    };
+  }
+}
+
 export function formatRelativeTime(isoDate: string): string {
   const diffMs = Date.now() - new Date(isoDate).getTime();
   const sec = Math.floor(diffMs / 1000);

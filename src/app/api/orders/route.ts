@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authenticateRequest } from "@/lib/auth";
 import { CommerceError, listOrders, placeOrder } from "@/lib/commerce";
+import { readJsonBody } from "@/lib/utils";
 import { z } from "zod";
 
 export const runtime = "nodejs";
@@ -32,7 +33,9 @@ export async function POST(req: Request) {
     );
   }
   try {
-    const parsed = placeSchema.safeParse(await req.json());
+    const jsonBody = await readJsonBody(req);
+    if (!jsonBody.ok) return jsonBody.response;
+    const parsed = placeSchema.safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json(
         { ok: false, code: "VALIDATION_ERROR", message: "Invalid order request." },

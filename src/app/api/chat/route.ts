@@ -18,6 +18,7 @@ import { buildGenieSystemPrompt } from "@/lib/agent/prompts";
 import { connectTwiggyMcpBridge } from "@/lib/agent/mcp-bridge";
 import { runDeterministicDemoAgent } from "@/lib/agent/deterministic-fallback";
 import { detectHinglish, isOffTopicForGenie } from "@/lib/hinglish";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -107,7 +108,11 @@ export async function POST(req: Request) {
     );
   }
 
-  const body = (await req.json()) as {
+  const jsonBody = await readJsonBody(req);
+  if (!jsonBody.ok) return jsonBody.response;
+  const body = (jsonBody.data && typeof jsonBody.data === "object"
+    ? jsonBody.data
+    : {}) as {
     messages?: UIMessage[];
     threadId?: string;
     mode?: "auto" | "llm" | "deterministic";
@@ -499,6 +504,20 @@ export async function POST(req: Request) {
           } else if (c?.type === "tool-output-available") {
             hasToolOutput = true;
           } else if (c?.type === "finish") {
+            // Prevent abrupt sub-sentence replies (e.g. just "Chaat Hub 1") from leaving the user hanging
+            if (
+              hasToolOutput &&
+              accumulatedText.trim().length > 0 &&
+              accumulatedText.trim().length < 22 &&
+              !sawRecoveredError
+            ) {
+              const tail = " — check the restaurant, menu, or preview card above and let me know how you'd like to proceed.";
+              const tailId = createId("txt");
+              controller.enqueue({ type: "text-start", id: tailId });
+              controller.enqueue({ type: "text-delta", id: tailId, delta: tail });
+              controller.enqueue({ type: "text-end", id: tailId });
+              accumulatedText += tail;
+            }
             assistantSavedRef.saved = true;
           } else if (c?.type === "error" && body.mode !== "llm") {
             await emitRecoveryNote(formatReadableStreamError(c.errorText));

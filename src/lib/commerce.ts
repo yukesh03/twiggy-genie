@@ -271,6 +271,15 @@ export async function getMenu(
   totalDishes: number;
   safeCount: number;
   blockedCount: number;
+  deliveryWarning?: string;
+  localOpenAlternatives?: Array<{
+    id: string;
+    name: string;
+    city: string;
+    cuisine: string;
+    rating: number;
+    estimatedEtaMinutes: number;
+  }>;
 }> {
   const catalog = getCatalog();
   const normalizedId = restaurantId.trim().toUpperCase();
@@ -374,12 +383,59 @@ export async function getMenu(
     safeDishCount: safeCount,
   };
 
+  const isCrossCity =
+    r.city.trim().toLowerCase() !== user.city.trim().toLowerCase();
+  const isOutOfRange = distanceKm > MAX_DELIVERY_RADIUS_KM;
+  let deliveryWarning: string | undefined;
+  let localOpenAlternatives:
+    | Array<{
+        id: string;
+        name: string;
+        city: string;
+        cuisine: string;
+        rating: number;
+        estimatedEtaMinutes: number;
+      }>
+    | undefined;
+
+  if (isCrossCity || isOutOfRange) {
+    const approxKm = Math.round(distanceKm);
+    deliveryWarning = isCrossCity
+      ? `Cross-city / out-of-range (~${approxKm} km): ${r.name} is in ${r.city}, outside the typical ${MAX_DELIVERY_RADIUS_KM} km delivery radius from ${user.city}.`
+      : `Out-of-range (~${approxKm} km): outside the typical ${MAX_DELIVERY_RADIUS_KM} km delivery radius.`;
+
+    // Attach real open local restaurants from the cached catalog (zero DB calls)
+    // so AI clients never invent real-world restaurant names when warning the user.
+    const localRests = (catalog.restaurantsByCity.get(user.city) ?? [])
+      .filter((lr) => lr.isOpen && lr.id !== r.id)
+      .sort((a, b) => b.rating - a.rating)
+      .slice(0, 3);
+    localOpenAlternatives = localRests.map((lr) => {
+      const lrDishes = catalog.dishesByRestaurant.get(lr.id) ?? [];
+      const lrPrep =
+        lrDishes.length > 0
+          ? Math.min(...lrDishes.map((d) => d.prepMinutes))
+          : 15;
+      const lrDist = haversineDistanceKm(user.lat, user.lng, lr.lat, lr.lng);
+      return {
+        id: lr.id,
+        name: lr.name,
+        city: lr.city,
+        cuisine: lr.cuisine,
+        rating: lr.rating,
+        estimatedEtaMinutes: calculateEta(lrPrep, lrDist).etaMinutes,
+      };
+    });
+  }
+
   return {
     restaurant: safeRestaurant,
     dishes: filtered,
     totalDishes: evaluatedAll.length,
     safeCount,
     blockedCount: evaluatedAll.length - safeCount,
+    ...(deliveryWarning ? { deliveryWarning } : {}),
+    ...(localOpenAlternatives ? { localOpenAlternatives } : {}),
   };
 }
 

@@ -5,6 +5,7 @@ import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { verifyPassword } from "@/lib/crypto";
 import { buildSessionCookieOptions, issueTokenForUser, toUserProfile } from "@/lib/auth";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -15,7 +16,9 @@ const loginSchema = z.object({
 
 export async function POST(req: Request) {
   try {
-    const parsed = loginSchema.safeParse(await req.json());
+    const jsonBody = await readJsonBody(req);
+    if (!jsonBody.ok) return jsonBody.response;
+    const parsed = loginSchema.safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json(
         { ok: false, message: "Enter a valid email and password." },

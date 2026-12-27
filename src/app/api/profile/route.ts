@@ -11,6 +11,7 @@ import {
   normalizeDiet,
 } from "@/lib/guardrails";
 import { getUserPreferences } from "@/lib/preferences";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,7 +48,9 @@ export async function PATCH(req: Request) {
     );
   }
 
-  const parsed = patchSchema.safeParse(await req.json());
+  const jsonBody = await readJsonBody(req);
+  if (!jsonBody.ok) return jsonBody.response;
+  const parsed = patchSchema.safeParse(jsonBody.data);
   if (!parsed.success) {
     return NextResponse.json(
       { ok: false, code: "VALIDATION_ERROR", message: "Invalid profile update.", issues: parsed.error.issues },

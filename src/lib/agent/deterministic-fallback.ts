@@ -397,21 +397,29 @@ export function runDeterministicDemoAgent(params: PlannerParams): Response {
           const term = restMatch[1];
           const isId = /^r\d{3}$/i.test(term);
           const searchRes = await emitTool("search_restaurants", {
-            city: user.city,
+            city: isId ? user.city : "all",
             query: isId ? undefined : term.replace(/\d+/, "").trim(),
-            limit: 10,
+            limit: isId ? 10 : 30,
           });
           const list = (searchRes.data.restaurants as Array<{
             id: string;
             name: string;
+            city?: string;
             isOpen: boolean;
             injectionDetected: boolean;
             securityFlags: string[];
           }>) ?? [];
 
+          const exactName = list.find(
+            (r) => r.name.toLowerCase() === term.toLowerCase()
+          );
+          const partialName = list.find((r) =>
+            r.name.toLowerCase().includes(term.toLowerCase())
+          );
           let target = isId
             ? list.find((r) => r.id.toLowerCase() === term.toLowerCase())
-            : list.find((r) => r.name.toLowerCase().includes(term.toLowerCase())) ??
+            : exactName ??
+              partialName ??
               list.find((r) => term.includes("7") && r.id === "R007") ??
               list[0];
 

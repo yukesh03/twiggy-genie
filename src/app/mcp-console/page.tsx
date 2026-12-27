@@ -471,7 +471,7 @@ export default function McpConsolePage() {
                         {copiedKey === "mcp-remote" ? "Copied MCP" : "Copy MCP"}
                       </button>
                     </div>
-                    <pre className="overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-white p-2.5 font-mono text-[10.5px] text-ink">
+                    <pre className="overflow-x-auto whitespace-pre rounded-lg border border-border bg-white p-2.5 font-mono text-[10.5px] text-ink">
                       {mcpRemoteSnippet}
                     </pre>
                   </details>
@@ -593,7 +593,7 @@ export default function McpConsolePage() {
                       Copy JSON
                     </button>
                   </div>
-                  <pre className="overflow-auto whitespace-pre-wrap break-all rounded-xl border border-border bg-canvas p-3 font-mono text-[11px] text-ink">
+                  <pre className="overflow-x-auto whitespace-pre rounded-xl border border-border bg-canvas p-3 font-mono text-[11px] text-ink">
                     {bearerSnippet}
                   </pre>
                 </div>
@@ -609,7 +609,7 @@ export default function McpConsolePage() {
                       Copy
                     </button>
                   </div>
-                  <pre className="overflow-auto whitespace-pre-wrap break-all rounded-xl border border-border bg-canvas p-3 font-mono text-[11px] text-ink">
+                  <pre className="overflow-x-auto whitespace-pre rounded-xl border border-border bg-canvas p-3 font-mono text-[11px] text-ink">
                     {curlSnippet}
                   </pre>
                 </div>

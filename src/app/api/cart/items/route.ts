@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authenticateRequest } from "@/lib/auth";
 import { CommerceError, addToCart } from "@/lib/commerce";
+import { readJsonBody } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -22,7 +23,9 @@ export async function POST(req: Request) {
     );
   }
   try {
-    const parsed = bodySchema.safeParse(await req.json());
+    const jsonBody = await readJsonBody(req);
+    if (!jsonBody.ok) return jsonBody.response;
+    const parsed = bodySchema.safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json(
         { ok: false, code: "VALIDATION_ERROR", message: "Invalid cart item payload." },
