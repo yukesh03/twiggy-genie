@@ -268,7 +268,7 @@ export function CartPanel({
           <div className="mt-1 h-1.5 w-full rounded-full bg-surface-subtle overflow-hidden">
             <div
               className={cn(
-                "h-full transition-all",
+                "h-full transition-[width,background-color] duration-300 ease-out",
                 cart.guardrails.requiresHighValueReconfirm
                   ? "bg-spice"
                   : cart.guardrails.overUserBudget

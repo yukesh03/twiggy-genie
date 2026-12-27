@@ -340,16 +340,32 @@ export function GenieWorkspace({
   // Reconcile cart once a turn completes & run synced blue L→R animation (with voice when ON!)
   useEffect(() => {
     if (status === "ready" && user) {
-      void refreshCart();
       if (messages.length > 0) {
         const last = messages[messages.length - 1];
+        const toolParts = last.parts.filter((p) => p.type.startsWith("tool-")) as Array<{
+          type: string;
+          input?: Record<string, unknown>;
+          output?: Record<string, unknown>;
+        }>;
+        // Skip redundant /api/cart refetch when streamed tool output already synced cart state
+        const cartAlreadySynced = toolParts.some((tp) => {
+          const name = tp.type.replace(/^tool-/, "");
+          return (
+            Boolean(tp.output?.ok) &&
+            (name === "add_to_cart" ||
+              name === "update_cart_item" ||
+              name === "clear_cart" ||
+              name === "view_cart" ||
+              name === "get_cart" ||
+              name === "place_order")
+          );
+        });
+        if (!cartAlreadySynced) {
+          void refreshCart();
+        }
         if (last.role === "assistant" && last.id !== lastSpokenIdRef.current) {
           lastSpokenIdRef.current = last.id;
 
-          const toolParts = last.parts.filter((p) => p.type.startsWith("tool-")) as Array<{
-            type: string;
-            output?: Record<string, unknown>;
-          }>;
           const placedPart = [...toolParts]
             .reverse()
             .find((tp) => tp.type === "tool-place_order" && tp.output?.ok);
@@ -402,12 +418,13 @@ export function GenieWorkspace({
           let fallbackStaticUrl: string | undefined;
 
           if (placedPart?.output) {
-            // Concise confirmation only — cart/preview already spoke items, total, ETA, and address!
+            // Concise confirmation only — preview already spoke restaurant, items, total, ETA, and address!
             spoken = GENIE_ORDER_PLACED_SCRIPT;
             staticAudioUrl = ORDER_PLACED_AUDIO_PATH;
           } else if (previewPart?.output) {
-            // Speak ONLY: items, total, estimated delivery time, delivery address
+            // Speak: intro + restaurant name, items, total, estimated delivery time, delivery address
             const pr = previewPart.output as {
+              restaurant?: { name?: string };
               pricing?: { total?: number };
               eta?: { total_eta_minutes?: number };
               delivery_address?: string;
@@ -416,29 +433,53 @@ export function GenieWorkspace({
             const itemsStr = (pr.items ?? [])
               .map((i) => `${i.quantity ?? 1} ${i.name ?? "dish"}`)
               .join(", ");
-            spoken = `Items: ${itemsStr}. Total: ${pr.pricing?.total ?? 0} rupees. Estimated delivery time: ${pr.eta?.total_eta_minutes ?? 25} minutes. Delivery address: ${pr.delivery_address ?? user.address}.`;
+            const restPart = pr.restaurant?.name ? ` from ${pr.restaurant.name}` : "";
+            spoken = `Here is your order preview${restPart}. Items: ${itemsStr}. Total: ${pr.pricing?.total ?? 0} rupees. Estimated delivery time: ${pr.eta?.total_eta_minutes ?? 25} minutes. Delivery address: ${pr.delivery_address ?? user.address}.`;
           } else if (cartPart?.output) {
-            // Speak ONLY: items, total, estimated delivery time, delivery address
+            // Speak: intro + restaurant name, items, total, estimated delivery time, delivery address
             const c = cartPart.output.cart as CartView;
             const itemsStr = c.items
               .map((i) => `${i.quantity} ${i.name}`)
               .join(", ");
-            spoken = `Items: ${itemsStr}. Total: ${c.pricing.total} rupees. Estimated delivery time: ${c.etaMinutes ?? 25} minutes. Delivery address: ${user.address}.`;
+            const restPart = c.restaurant?.name ? ` from ${c.restaurant.name}` : "";
+            spoken = `Here is your order preview${restPart}. Items: ${itemsStr}. Total: ${c.pricing.total} rupees. Estimated delivery time: ${c.etaMinutes ?? 25} minutes. Delivery address: ${user.address}.`;
           } else if (dishesPart?.output) {
-            // Speak ONLY the top 3 safe selections: dish name, restaurant name, price, ETA + closing question
+            // Speak intro ("Here are a few great <dish> options available nearby.") + top 3 safe picks + closing question
             const rawList = (dishesPart.output.dishes ?? dishesPart.output.menu ?? []) as EvaluatedDish[];
             const fallbackRestName = (dishesPart.output.restaurant as { name?: string } | undefined)?.name ?? "";
             const topThree = rawList
               .filter((d) => d.isSafeForUser !== false)
               .slice(0, 3);
             if (topThree.length > 0) {
+              const prevUserMsg = [...messages]
+                .reverse()
+                .find((m) => m.role === "user");
+              const prevUserText =
+                prevUserMsg?.parts
+                  .filter((p): p is { type: "text"; text: string } => p.type === "text")
+                  .map((p) => p.text)
+                  .join(" ")
+                  .toLowerCase() ?? "";
+              const rawSubject =
+                (typeof dishesPart.input?.query === "string" && dishesPart.input.query.trim()) ||
+                (typeof dishesPart.input?.cuisine === "string" && dishesPart.input.cuisine.trim()) ||
+                (prevUserText.match(
+                  /\b(masala dosa|mysore dosa|dosa|idli|vada|upma|biryani|paneer|prawn|chicken|mutton|egg|fried rice|noodles|chinese|south indian|north indian|street food|chaat|dessert|sweet|paratha|chole bhature|pav bhaji|khichdi|salad|jain)\b/i
+                )?.[1] ?? "");
+              const cleanSubject = rawSubject
+                .replace(/\b(under|below|within|spicy|mild|please|order|show|me|for|in|no|veg|nonveg)\b/gi, "")
+                .replace(/\s+/g, " ")
+                .trim();
+              const intro = cleanSubject
+                ? `Here are a few great ${cleanSubject} options available nearby.`
+                : "Here are a few great options available nearby.";
               const ordinals = ["First", "Second", "Third"];
               const entries = topThree.map((d, idx) => {
                 const rest = d.restaurantName || fallbackRestName;
                 const fromPart = rest ? ` from ${rest}` : "";
                 return `${ordinals[idx]}, ${d.name}${fromPart}, ${d.price} rupees, ${d.etaMinutes} minutes.`;
               });
-              spoken = `${entries.join(" ")} Which one would you like to have?`;
+              spoken = `${intro} ${entries.join(" ")} Which one would you like to have?`;
             }
           }
 
@@ -453,6 +494,8 @@ export function GenieWorkspace({
             });
           }
         }
+      } else {
+        void refreshCart();
       }
     }
   }, [status, user, refreshCart, voiceOut, messages]);
@@ -586,6 +629,13 @@ export function GenieWorkspace({
       const json = (await res.json()) as PreviewOrderResult & { ok: boolean; message?: string };
       if (json.ok) {
         setActivePreview(json);
+        if (voiceOut) {
+          const itemsStr = json.items.map((i) => `${i.quantity} ${i.name}`).join(", ");
+          const restPart = json.restaurant?.name ? ` from ${json.restaurant.name}` : "";
+          enqueueSpeech(
+            `Here is your order preview${restPart}. Items: ${itemsStr}. Total: ${json.pricing.total} rupees. Estimated delivery time: ${json.eta.total_eta_minutes} minutes. Delivery address: ${json.delivery_address}.`
+          );
+        }
       } else {
         showToast("err", json.message ?? "Preview failed.");
       }
@@ -894,7 +944,7 @@ export function GenieWorkspace({
                 return (
                   <div
                     key={message.id}
-                    className={`flex ${isUser ? "justify-end" : "justify-start"}`}
+                    className={`msg-enter flex ${isUser ? "justify-end" : "justify-start"}`}
                   >
                     <div
                       className={
@@ -966,7 +1016,7 @@ export function GenieWorkspace({
                                   aria-hidden="true"
                                   className="speech-wave-bar absolute left-0 top-0"
                                   style={{
-                                    width: `${Math.min(100, Math.round(speechState.progress * 100))}%`,
+                                    transform: `scaleX(${Math.min(1, Math.max(0.01, speechState.progress))})`,
                                   }}
                                 />
                               )}

@@ -749,7 +749,7 @@ export function LiveOrderTracker({
             <div className="absolute left-[10%] right-[10%] top-4 h-1 rounded-full bg-surface-subtle" />
             <div
               className={cn(
-                "absolute left-[10%] top-4 h-1 rounded-full transition-all duration-700",
+                "absolute left-[10%] top-4 h-1 rounded-full transition-[width,background-color] duration-700 ease-out",
                 delivered ? "bg-cardamom" : "bg-spice"
               )}
               style={{ width: `${Math.round(stepBarPct * 0.8)}%` }}
@@ -771,7 +771,7 @@ export function LiveOrderTracker({
                       )}
                       <div
                         className={cn(
-                          "relative flex h-8 w-8 items-center justify-center rounded-full border-2 transition-all duration-300",
+                          "relative flex h-8 w-8 items-center justify-center rounded-full border-2 transition-[background-color,border-color,color,transform,box-shadow] duration-300 ease-out",
                           current
                             ? "border-spice bg-spice text-white shadow-sm scale-110"
                             : done

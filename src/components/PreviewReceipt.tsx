@@ -87,7 +87,7 @@ export function PreviewReceipt({
       {!placed && (
         <div className="h-1 w-full bg-surface-subtle overflow-hidden">
           <div
-            className={`h-full transition-all duration-1000 ${
+            className={`h-full transition-[width,background-color] duration-1000 ease-linear ${
               expired ? "bg-spice" : secondsLeft < 60 ? "bg-saffron" : "bg-cardamom"
             }`}
             style={{ width: `${totalPct}%` }}

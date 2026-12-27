@@ -77,7 +77,23 @@ const SILENT_UNLOCK_DATA_URI =
  * so async Genie replies arriving 3–6 seconds later ALWAYS play cleanly with Aoede!
  */
 export function unlockAudioPlayback() {
-  if (typeof window === "undefined" || audioUnlocked || isProcessingQueue || speechQueue.length > 0) return;
+  if (typeof window === "undefined") return;
+  // Pre-warm AudioContext lazily on first user gesture to trim streaming TTS start latency
+  if (!activeStreamAudioCtx || activeStreamAudioCtx.state === "closed") {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        void ctx.resume().catch(() => {});
+        activeStreamAudioCtx = ctx;
+      }
+    } catch {
+      // Optional warm-up only
+    }
+  }
+  if (audioUnlocked || isProcessingQueue || speechQueue.length > 0) return;
   const el = getSharedAudio();
   if (!el) return;
   try {
@@ -451,8 +467,12 @@ async function streamAoedeSpeech(
           const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
 
           if (!ctx) {
-            ctx = new AudioCtx();
-            activeStreamAudioCtx = ctx;
+            if (activeStreamAudioCtx && activeStreamAudioCtx.state !== "closed") {
+              ctx = activeStreamAudioCtx;
+            } else {
+              ctx = new AudioCtx();
+              activeStreamAudioCtx = ctx;
+            }
             if (ctx.state === "suspended") void ctx.resume().catch(() => {});
           }
           const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -1141,7 +1161,7 @@ export function VoiceMicButton({
                     <span
                       key={idx}
                       className={cn(
-                        "w-1 rounded-full transition-all duration-100",
+                        "w-1 rounded-full transition-[height,background-color,transform] duration-100 ease-out",
                         speechState === "speaking"
                           ? "bg-cardamom"
                           : "bg-spice animate-pulse"
