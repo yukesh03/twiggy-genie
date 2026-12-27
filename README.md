@@ -248,30 +248,6 @@ Saved report: [`evals/results/latest.json`](./evals/results/latest.json)
 
 ---
 
-## Walkthrough Prep (The 3 Expected Questions)
-
-1. **Why does `confirmation_id` live in code (not just the prompt)?**
-   Prompts are probabilistic and vulnerable to injection or hallucination. Storing `cfm_...` in Postgres (`order_confirmations`) with a 5-min TTL, SHA-256 `cart_hash`, `user_id`, and atomic `UPDATE ... WHERE used_at IS NULL RETURNING id` enforces single-use consent, prevents replay/double-submit, invalidates stale previews after cart edits, and isolates users even if an LLM is compromised.
-2. **How does the agent decide to ask vs act?**
-   - **Vague request or empty-cart edit** (*"order something nice"*, *"make it two"* on empty cart) → **Ask** exactly 1 clarifying question (no tool spam).
-   - **Diet, allergen, closed-kitchen, or cross-city conflict** → **Refuse** clearly with exact reason + real dataset alternatives (`local_open_alternatives` for cross-city).
-   - **Clear, safe, concrete request** → **Act** (`search_dishes` → `add_to_cart` → `preview_order`), show full receipt + ETA + safety badges, then **Stop & Wait** for explicit `"yes"`.
-   - **`> ₹2,000` order** → Show high-value warning and require a **second** explicit confirmation (`high_value_confirmed: true`).
-3. **One real eval failure & what we changed:**
-   - **Intent #10 (`"chinese food, I am allergic to soy"`, Hyderabad):** Failed initially (`38/40`) because Hyderabad has **0 open Chinese restaurants** in the dataset. Updated the empty-result branch to explicitly refuse and offer 3 verified safe Hyderabad alternatives (`39/40`).
-   - **Live QA (`parseQuantityHint` + cross-city hallucination + malformed JSON):** Fixed `"30 minutes"` being parsed as qty `30`, grounded cross-city `get_menu`/`get_restaurant` outputs with `local_open_alternatives` (eliminating fake names like *"Saravana Bhavan"*), resolved `"Chaat Point 23"` across all cities (`R023`, Pune), and added `readJsonBody()` returning clean `400` on all 11 POST/PATCH routes.
-   - **Honest dataset edge (`#29`):** Pune has `0` Biryani dishes in `dishes.json`, so Genie reports unavailability rather than silently substituting an unrelated dish.
-
----
-
-## Submission Summary ("What you built, in 3 lines")
-
-> Built Twiggy Genie, a full-stack AI food-ordering platform across 120 restaurants and 3,000 dishes with a Commerce REST API, a stateless Streamable HTTP MCP server (`/mcp`, 17 tools, OAuth 2.1 + PKCE + DCR), and a streaming Genie web agent with Deepgram voice, Hinglish, weather picks, and shared group orders.
-> Every diet, allergen, closed-kitchen, `> ₹2,000` re-confirmation, single-use `confirmation_id`, and prompt-injection guardrail (8/8 poisoned descriptions) is enforced in code using Next.js 16, Drizzle/Postgres (Neon + local PGlite), AI SDK v7, Gemini, and `@modelcontextprotocol/sdk`.
-> Verified live on Vercel (`15/15` MCP traps, `49/49` QA checks, `15/15` Vitest, `32/40` full live Gemini eval with `0` violations); next I'd add CI-automated multi-turn live LLM evals, road-network ETA routing, and distributed rate limiting.
-
----
-
 ## AI Usage Log
 
 Developed with AI engineering assistance (Antigravity / Gemini) under direct requirements review, code inspection, and live verification:
