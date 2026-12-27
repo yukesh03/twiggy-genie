@@ -816,7 +816,7 @@ export function LiveOrderTracker({
         </p>
         {order.items.map((item) => (
           <div key={item.dishId}>
-            <FoodArt name={item.name} />
+            <FoodArt name={item.name} dishId={item.dishId} />
             <span>
               {item.quantity} × {item.name}
             </span>

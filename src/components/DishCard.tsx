@@ -41,7 +41,7 @@ export function DishCard({
       )}
     >
       <div className="space-y-2">
-        <FoodArt name={dish.name} />
+        <FoodArt name={dish.name} dishId={dish.id} />
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <FssaiMark vegType={dish.vegType} />

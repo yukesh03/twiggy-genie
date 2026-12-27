@@ -145,7 +145,7 @@ export function CartPanel({
         {cart.items.map((item) => (
           <div key={item.dishId} className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-start gap-2">
-              <FoodArt name={item.name} />
+              <FoodArt name={item.name} dishId={item.dishId} />
               <div className="min-w-0">
                 <div className="text-[13px] font-bold text-ink">
                   <FssaiMark vegType={item.vegType} className="mr-1 align-middle" />{item.name}

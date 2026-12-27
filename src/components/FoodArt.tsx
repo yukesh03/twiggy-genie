@@ -1,3 +1,5 @@
+import menuPhotos from "./menuPhotos.json";
+
 // Illustrative menu photography, independent of prices and dietary checks.
 // Each local WebP is a grid of 16 tiles, listed in row order.
 const photos = [
@@ -60,7 +62,34 @@ const covers: Record<string, number[]> = {
   Seafood: [42, 43, 44],
 };
 
-export function FoodArt({ name, kitchen }: { name: string; kitchen?: string }) {
+export function FoodArt({ name, kitchen, dishId }: {
+  name: string;
+  kitchen?: string;
+  dishId?: string;
+}) {
+  // Dish IDs distinguish even identical names within one restaurant.
+  // Cover IDs point to dishes on that restaurant's own menu.
+  const key = dishId ?? kitchen;
+  const photo = key && Object.hasOwn(menuPhotos, key)
+    ? menuPhotos[key as keyof typeof menuPhotos]
+    : undefined;
+  if (photo) {
+    return (
+      <span className="food-art" aria-hidden="true">
+        <span
+          style={{
+            backgroundImage: `url(/genie/menu/${photo}.webp)`,
+            backgroundSize: "cover",
+            backgroundPosition: "center",
+            width: "100%",
+            height: "100%",
+          }}
+        />
+      </span>
+    );
+  }
+
+  // Keep the original artwork for demos and uncatalogued items.
   const options = covers[name];
   const index =
     kitchen && options

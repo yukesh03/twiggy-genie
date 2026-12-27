@@ -347,7 +347,7 @@ export default function GroupOrderPage() {
                     key={d.id}
                     className="group-dish flex items-center justify-between gap-2 rounded-xl border border-border bg-canvas/50 p-3"
                   >
-                    <FoodArt name={d.name} />
+                    <FoodArt name={d.name} dishId={d.id} />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <FssaiMark vegType={d.vegType} />
