@@ -77,6 +77,13 @@ function buildTextOnlyMessages(messages: UIMessage[]): UIMessage[] {
     .filter((m) => m.parts.length > 0);
 }
 
+function isTransientLlmError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  return /503|429|unavailable|high demand|overloaded|resource_exhausted|quota|rate limit|timeout|aborted|fetch failed|econnreset|socket/i.test(
+    raw
+  );
+}
+
 function formatReadableStreamError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? "");
   if (/503|unavailable|high demand|overloaded/i.test(raw)) {
@@ -261,99 +268,194 @@ export async function POST(req: Request) {
   }
 
   try {
-    let assistantSaved = false;
-    let lastUsage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null;
-    const result = streamText({
-      model: provider.model,
-      system: instructions,
-      messages: modelMessages,
-      tools: bridge.tools,
-      stopWhen: isStepCount(8),
-      temperature: 0.2,
-      onFinish: async (event) => {
-        try {
-          const u = event.totalUsage ?? event.usage;
-          if (u) {
-            const inputTokens = Number(u.inputTokens ?? 0);
-            const outputTokens = Number(u.outputTokens ?? 0);
-            const totalTokens = Number(u.totalTokens ?? inputTokens + outputTokens);
-            lastUsage = { inputTokens, outputTokens, totalTokens };
-          }
-          const text = event.text ?? "";
-          const toolParts = event.steps.flatMap((step) =>
-            step.toolCalls.map((call, idx) => ({
-              type: `tool-${call.toolName}`,
-              toolCallId: call.toolCallId,
-              state: "output-available",
-              input: call.input,
-              output: step.toolResults[idx]?.output ?? null,
-            }))
-          );
-          assistantSaved = true;
-          await saveAssistant(text, [
-            ...toolParts,
-            ...(text ? [{ type: "text", text }] : []),
-          ]);
-        } finally {
-          await closeBridgeOnce();
-        }
-      },
-    });
+    // Ordered retry + failover chain to survive transient Gemini 503/high-demand spikes:
+    // 1x quick retry on the primary model after 350ms, then verified Gemini 3.x fallbacks
+    // (gemini-3.1-flash-lite -> gemini-3-flash-preview). Only retries BEFORE any visible
+    // text or tool output is emitted so cart/tool actions are never duplicated.
+    const primaryCandidate = { modelId: provider.modelId, model: provider.model };
+    const attempts: Array<{ modelId: string; model: typeof provider.model; delayMs: number }> = [
+      { ...primaryCandidate, delayMs: 0 },
+      { ...primaryCandidate, delayMs: 350 },
+      ...(provider.fallbackModels ?? []).map((fb) => ({ ...fb, delayMs: 0 })),
+    ];
 
-    const baseStream = toUIMessageStream({
-      stream: result.stream,
-      onError: formatReadableStreamError,
-      messageMetadata: ({ part }) => {
-        if (part.type === "finish") {
-          const u = part.totalUsage;
-          const inputTokens = Number(u?.inputTokens ?? 0);
-          const outputTokens = Number(u?.outputTokens ?? 0);
-          const usage = u
-            ? {
-                inputTokens,
-                outputTokens,
-                totalTokens: Number(u.totalTokens ?? inputTokens + outputTokens),
+    let lastErrorText = "Upstream LLM returned an error";
+    let winning: {
+      modelId: string;
+      reader: ReadableStreamDefaultReader<unknown>;
+      preamble: unknown[];
+    } | null = null;
+
+    for (let i = 0; i < attempts.length; i++) {
+      const attempt = attempts[i];
+      if (attempt.delayMs > 0) {
+        await new Promise((r) => setTimeout(r, attempt.delayMs));
+      }
+
+      let wonThisAttempt = false;
+      let lastUsage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null;
+      const attemptAbort = new AbortController();
+      // Abort stalled upstream spikes after 10s so failover fires well inside serverless limits
+      const firstChunkTimer = setTimeout(() => {
+        if (!wonThisAttempt) attemptAbort.abort(new Error("timeout waiting for first LLM chunk"));
+      }, 10_000);
+
+      try {
+        const result = streamText({
+          model: attempt.model,
+          system: instructions,
+          messages: modelMessages,
+          tools: bridge.tools,
+          stopWhen: isStepCount(8),
+          maxRetries: 0,
+          abortSignal: attemptAbort.signal,
+          temperature: 0.2,
+          onFinish: async (event) => {
+            if (!wonThisAttempt) return;
+            try {
+              const u = event.totalUsage ?? event.usage;
+              if (u) {
+                const inputTokens = Number(u.inputTokens ?? 0);
+                const outputTokens = Number(u.outputTokens ?? 0);
+                const totalTokens = Number(u.totalTokens ?? inputTokens + outputTokens);
+                lastUsage = { inputTokens, outputTokens, totalTokens };
               }
-            : lastUsage;
-          return {
-            mode: "llm",
-            provider: provider.providerName,
-            model: provider.modelId,
-            threadId,
-            ...(usage ? { usage } : {}),
-          };
-        }
-        if (part.type === "start") {
-          return {
-            mode: "llm",
-            provider: provider.providerName,
-            model: provider.modelId,
-            threadId,
-          };
-        }
-        return undefined;
-      },
-    });
+              const text = event.text ?? "";
+              const toolParts = event.steps.flatMap((step) =>
+                step.toolCalls.map((call, idx) => ({
+                  type: `tool-${call.toolName}`,
+                  toolCallId: call.toolCallId,
+                  state: "output-available",
+                  input: call.input,
+                  output: step.toolResults[idx]?.output ?? null,
+                }))
+              );
+              await saveAssistant(text, [
+                ...toolParts,
+                ...(text ? [{ type: "text", text }] : []),
+              ]);
+            } catch {
+              // Keep stream shutdown resilient even if history write fails
+            }
+          },
+        });
 
-    // If auto mode hits an error before streaming any visible output, fall back cleanly.
-    const reader = baseStream.getReader();
-    const first = await reader.read();
-    const firstType = (first.value as { type?: string } | undefined)?.type;
-    if (body.mode !== "llm" && (first.done || firstType === "error")) {
-      const errText =
-        (first.value as { errorText?: string } | undefined)?.errorText ||
-        "Upstream LLM returned an error";
-      await reader.cancel().catch(() => {});
+        const baseStream = toUIMessageStream({
+          stream: result.stream,
+          onError: (e) => {
+            lastErrorText = e instanceof Error ? e.message : String(e ?? "");
+            return formatReadableStreamError(e);
+          },
+          messageMetadata: ({ part }) => {
+            if (part.type === "finish") {
+              const u = part.totalUsage;
+              const inputTokens = Number(u?.inputTokens ?? 0);
+              const outputTokens = Number(u?.outputTokens ?? 0);
+              const usage = u
+                ? {
+                    inputTokens,
+                    outputTokens,
+                    totalTokens: Number(u.totalTokens ?? inputTokens + outputTokens),
+                  }
+                : lastUsage;
+              return {
+                mode: "llm",
+                provider: provider.providerName,
+                model: attempt.modelId,
+                threadId,
+                ...(usage ? { usage } : {}),
+              };
+            }
+            if (part.type === "start") {
+              return {
+                mode: "llm",
+                provider: provider.providerName,
+                model: attempt.modelId,
+                threadId,
+              };
+            }
+            return undefined;
+          },
+        });
+
+        // Buffer non-content opening chunks (`start`, `start-step`) so we catch
+        // transient 503 errors emitted right after `start` before committing to the client.
+        const reader = baseStream.getReader();
+        const preamble: unknown[] = [];
+        let sawError = false;
+        let sawContent = false;
+
+        while (true) {
+          const next = await reader.read();
+          if (next.done) break;
+          const chunk = next.value as { type?: string; errorText?: string };
+          if (chunk?.type === "error") {
+            sawError = true;
+            lastErrorText = chunk.errorText || lastErrorText;
+            break;
+          }
+          preamble.push(next.value);
+          if (
+            chunk?.type === "text-start" ||
+            chunk?.type === "text-delta" ||
+            chunk?.type === "tool-input-available" ||
+            chunk?.type === "tool-output-available" ||
+            chunk?.type === "tool-input-start" ||
+            chunk?.type === "finish"
+          ) {
+            sawContent = true;
+            break;
+          }
+        }
+
+        if (!sawError && sawContent) {
+          wonThisAttempt = true;
+          clearTimeout(firstChunkTimer);
+          winning = {
+            modelId: attempt.modelId,
+            reader,
+            preamble,
+          };
+          break;
+        }
+
+        clearTimeout(firstChunkTimer);
+        await reader.cancel().catch(() => {});
+        const hasMore = i < attempts.length - 1;
+        if (!hasMore || (sawError && !isTransientLlmError(lastErrorText) && i === 0)) {
+          // Non-transient error (e.g. bad key 401): skip redundant retries
+          if (!isTransientLlmError(lastErrorText)) break;
+        }
+      } catch (attemptErr) {
+        clearTimeout(firstChunkTimer);
+        lastErrorText = attemptErr instanceof Error ? attemptErr.message : String(attemptErr ?? "");
+        if (!isTransientLlmError(lastErrorText)) break;
+      }
+    }
+
+    if (!winning) {
+      if (body.mode === "llm") {
+        await closeBridgeOnce();
+        return new Response(
+          JSON.stringify({ ok: false, code: "LLM_ERROR", message: formatReadableStreamError(lastErrorText) }),
+          { status: 502, headers: { "Content-Type": "application/json" } }
+        );
+      }
       return runDeterministicDemoAgent({
         user,
         userText: lastUserText,
         priorAssistantTexts,
         bridge,
         threadId,
-        notice: `**Live LLM fallback (${provider.providerName}):** ${errText.slice(0, 180)}. Switched to local guardrail planner so you still get menus, safety checks, and previews.`,
+        notice: `**Live LLM fallback (${provider.providerName}):** ${formatReadableStreamError(lastErrorText).slice(0, 180)}. Switched to local guardrail planner so you still get menus, safety checks, and previews.`,
         onFinish: saveAssistant,
       });
     }
+
+    const activeReader = winning.reader;
+    const activePreamble = winning.preamble;
+    const activeModelId = winning.modelId;
+    const assistantSavedRef = { saved: false };
 
     const replayStream = new ReadableStream({
       async start(controller) {
@@ -377,8 +479,8 @@ export async function POST(req: Request) {
           controller.enqueue({ type: "text-delta", id: recId, delta: note });
           controller.enqueue({ type: "text-end", id: recId });
           controller.enqueue({ type: "finish" });
-          if (!assistantSaved) {
-            assistantSaved = true;
+          if (!assistantSavedRef.saved) {
+            assistantSavedRef.saved = true;
             await saveAssistant(accumulatedText + note, [
               { type: "text", text: accumulatedText + note },
             ]).catch(() => {});
@@ -396,9 +498,11 @@ export async function POST(req: Request) {
             textEnded = true;
           } else if (c?.type === "tool-output-available") {
             hasToolOutput = true;
+          } else if (c?.type === "finish") {
+            assistantSavedRef.saved = true;
           } else if (c?.type === "error" && body.mode !== "llm") {
             await emitRecoveryNote(formatReadableStreamError(c.errorText));
-            await reader.cancel().catch(() => {});
+            await activeReader.cancel().catch(() => {});
             return true;
           }
           controller.enqueue(chunk);
@@ -406,15 +510,15 @@ export async function POST(req: Request) {
         };
 
         try {
-          if (!first.done) {
-            const stopped = await processChunk(first.value);
+          for (const preChunk of activePreamble) {
+            const stopped = await processChunk(preChunk);
             if (stopped) {
               controller.close();
               return;
             }
           }
           while (true) {
-            const { value, done } = await reader.read();
+            const { value, done } = await activeReader.read();
             if (done) break;
             const stopped = await processChunk(value);
             if (stopped) break;
@@ -440,7 +544,7 @@ export async function POST(req: Request) {
       headers: {
         "X-Twiggy-Thread-Id": threadId,
         "X-Twiggy-Provider": provider.providerName,
-        "X-Twiggy-Model": provider.modelId,
+        "X-Twiggy-Model": activeModelId,
       },
       stream: replayStream,
     });

@@ -3,6 +3,11 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { gateway, type LanguageModel } from "ai";
 
+export interface ModelCandidate {
+  modelId: string;
+  model: LanguageModel;
+}
+
 export interface ResolvedProvider {
   configured: boolean;
   providerName:
@@ -14,6 +19,7 @@ export interface ResolvedProvider {
     | "deterministic-demo";
   modelId: string;
   model: LanguageModel | null;
+  fallbackModels?: ModelCandidate[];
   keyWarning?: string;
 }
 
@@ -43,13 +49,22 @@ export function resolveLlmProvider(): ResolvedProvider {
     const key = getGeminiApiKey();
     if (!key) return null;
     // Supports both classic AIza... keys and newer Google AQ.... keys via x-goog-api-key.
+    // Verified live against this AQ. key: gemini-3.5-flash-lite (200), gemini-3.1-flash-lite (200),
+    // and gemini-3-flash-preview (200). Note: gemini-2.5-flash / 2.5-flash-lite return 404 for new keys.
     const modelId = customModel || "gemini-3.5-flash-lite";
     const provider = createGoogleGenerativeAI({ apiKey: key });
+    const failoverIds = ["gemini-3.1-flash-lite", "gemini-3-flash-preview"].filter(
+      (id) => id !== modelId
+    );
     return {
       configured: true,
       providerName: "gemini",
       modelId,
       model: provider(modelId),
+      fallbackModels: failoverIds.map((id) => ({
+        modelId: id,
+        model: provider(id),
+      })),
     };
   };
 
@@ -145,10 +160,19 @@ export function estimateCostUsd(
   let inRate = 0.15;
   let outRate = 0.6;
 
-  if (id.includes("gemini-3.5-flash-lite") || id.includes("gemini-2.5-flash-lite")) {
+  if (
+    id.includes("gemini-3.5-flash-lite") ||
+    id.includes("gemini-3.1-flash-lite") ||
+    id.includes("gemini-2.5-flash-lite")
+  ) {
     inRate = 0.075;
     outRate = 0.3;
-  } else if (id.includes("gemini-3.5-flash") || id.includes("gemini-2.5-flash") || id.includes("gemini-2.0-flash")) {
+  } else if (
+    id.includes("gemini-3.5-flash") ||
+    id.includes("gemini-3-flash") ||
+    id.includes("gemini-2.5-flash") ||
+    id.includes("gemini-2.0-flash")
+  ) {
     inRate = 0.15;
     outRate = 0.6;
   } else if (id.includes("gemini-2.5-pro")) {
